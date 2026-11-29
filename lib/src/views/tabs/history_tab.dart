@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
@@ -106,8 +107,8 @@ class _HistoryTabState extends State<HistoryTab> {
                         _filter == HistoryFilter.all
                             ? 'No transfer history yet'
                             : _filter == HistoryFilter.sent
-                                ? 'No sent transfers'
-                                : 'No received transfers',
+                            ? 'No sent transfers'
+                            : 'No received transfers',
                         style: GoogleFonts.inter(
                           fontSize: 14,
                           color: Colors.grey[500],
@@ -122,7 +123,9 @@ class _HistoryTabState extends State<HistoryTab> {
                   itemCount: items.length,
                   itemBuilder: (context, index) {
                     final item = items[index];
-                    final fileName = item.path.split(Platform.pathSeparator).last;
+                    final fileName = item.path
+                        .split(Platform.pathSeparator)
+                        .last;
                     final isComplete =
                         item.status == 'Completed' || item.status == 'Sharing';
 
@@ -144,7 +147,9 @@ class _HistoryTabState extends State<HistoryTab> {
                                 decoration: BoxDecoration(
                                   color: item.isSend
                                       ? AppTheme.primary.withValues(alpha: 0.1)
-                                      : AppTheme.secondary.withValues(alpha: 0.1),
+                                      : AppTheme.secondary.withValues(
+                                          alpha: 0.1,
+                                        ),
                                   shape: BoxShape.circle,
                                 ),
                                 child: Icon(
@@ -198,8 +203,9 @@ class _HistoryTabState extends State<HistoryTab> {
                                     ),
                                     decoration: BoxDecoration(
                                       color: isComplete
-                                          ? AppTheme.emeraldColor
-                                              .withValues(alpha: 0.12)
+                                          ? AppTheme.emeraldColor.withValues(
+                                              alpha: 0.12,
+                                            )
                                           : Colors.grey.withValues(alpha: 0.1),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
@@ -238,8 +244,8 @@ class _HistoryTabState extends State<HistoryTab> {
                                 item.size > BigInt.zero
                                     ? StorageService.formatBytes(item.size)
                                     : (item.files.isNotEmpty
-                                        ? '${item.files.length} files'
-                                        : 'P2P Transfer'),
+                                          ? '${item.files.length} files'
+                                          : 'P2P Transfer'),
                                 style: GoogleFonts.inter(
                                   fontSize: 12,
                                   color: Colors.grey[400],
@@ -280,18 +286,17 @@ class _HistoryTabState extends State<HistoryTab> {
                                       onPressed: () async {
                                         final opened =
                                             await StorageService.openFolder(
-                                          item.path,
-                                        );
+                                              item.path,
+                                            );
                                         if (!opened && context.mounted) {
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                'Saved to: ${item.path}',
-                                              ),
-                                            ),
-                                          );
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    'Saved to: ${item.path}',
+                                                  ),
+                                                ),
+                                              );
                                         }
                                       },
                                     ),
@@ -319,10 +324,9 @@ class _HistoryTabState extends State<HistoryTab> {
                                           );
                                         } else {
                                           // ignore: deprecated_member_use
-                                          Share.shareXFiles(
-                                            [XFile(item.path)],
-                                            subject: 'Shared from Sendme',
-                                          );
+                                          Share.shareXFiles([
+                                            XFile(item.path),
+                                          ], subject: 'Shared from Sendme');
                                         }
                                       },
                                     ),

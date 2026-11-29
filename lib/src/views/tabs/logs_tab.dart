@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+
 import '../../theme/app_theme.dart';
 
 enum LogLevelFilter { all, error, warn, info, debug }
@@ -48,13 +49,15 @@ class _LogsTabState extends State<LogsTab> {
       final lower = line.toLowerCase();
       // Level filter
       if (_selectedLevel == LogLevelFilter.error) {
-        if (!lower.contains('[error]') && !lower.contains('error')) return false;
+        if (!lower.contains('[error]') && !lower.contains('error'))
+          return false;
       } else if (_selectedLevel == LogLevelFilter.warn) {
         if (!lower.contains('[warn]') && !lower.contains('warn')) return false;
       } else if (_selectedLevel == LogLevelFilter.info) {
         if (!lower.contains('[info]') && !lower.contains('info')) return false;
       } else if (_selectedLevel == LogLevelFilter.debug) {
-        if (!lower.contains('[debug]') && !lower.contains('debug')) return false;
+        if (!lower.contains('[debug]') && !lower.contains('debug'))
+          return false;
       }
 
       // Search text filter
@@ -129,8 +132,7 @@ class _LogsTabState extends State<LogsTab> {
                     ),
                   ),
                   TextButton.icon(
-                    onPressed:
-                        widget.logs.isEmpty ? null : widget.onClearLogs,
+                    onPressed: widget.logs.isEmpty ? null : widget.onClearLogs,
                     icon: const Icon(Icons.delete_sweep_rounded, size: 15),
                     label: const Text('Clear'),
                     style: TextButton.styleFrom(
@@ -296,11 +298,7 @@ class _LogsTabState extends State<LogsTab> {
     );
   }
 
-  Widget _buildLevelChip(
-    String label,
-    LogLevelFilter filter, {
-    Color? color,
-  }) {
+  Widget _buildLevelChip(String label, LogLevelFilter filter, {Color? color}) {
     final isSelected = _selectedLevel == filter;
     final activeColor = color ?? AppTheme.primary;
 
@@ -314,9 +312,7 @@ class _LogsTabState extends State<LogsTab> {
               ? activeColor.withValues(alpha: 0.2)
               : AppTheme.surface,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isSelected ? activeColor : AppTheme.border,
-          ),
+          border: Border.all(color: isSelected ? activeColor : AppTheme.border),
         ),
         alignment: Alignment.center,
         child: Text(

@@ -1,8 +1,10 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../controllers/send_controller.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common/action_button.dart';
@@ -11,44 +13,24 @@ import '../../widgets/common/pulse_dot.dart';
 import '../../widgets/qr_dialog.dart';
 
 class SendTab extends StatelessWidget {
-  final String? sendPath;
-  final FolderStats? folderStats;
-  final bool isSending;
-  final bool isImporting;
-  final String? sendTicket;
-  final String sendStatus;
-  final double sendProgress;
-  final String? sendError;
+  final SendController controller;
   final VoidCallback onPickFile;
   final VoidCallback onPickFolder;
-  final VoidCallback onClearSelection;
-  final VoidCallback onStartSharing;
-  final VoidCallback onStopSharing;
   final void Function(String ticket) onCopyTicket;
   final void Function(String ticket) onShareTicket;
 
   const SendTab({
     super.key,
-    required this.sendPath,
-    required this.folderStats,
-    required this.isSending,
-    required this.isImporting,
-    required this.sendTicket,
-    required this.sendStatus,
-    required this.sendProgress,
-    required this.sendError,
+    required this.controller,
     required this.onPickFile,
     required this.onPickFolder,
-    required this.onClearSelection,
-    required this.onStartSharing,
-    required this.onStopSharing,
     required this.onCopyTicket,
     required this.onShareTicket,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (isSending) {
+    if (controller.isSending) {
       return SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: _buildActiveSendCard(context),
@@ -62,18 +44,18 @@ class SendTab extends StatelessWidget {
         children: [
           _buildSendDropZone(),
           const SizedBox(height: 24),
-          if (sendPath != null) ...[
+          if (controller.path != null) ...[
             _buildFileDetailCard(),
             const SizedBox(height: 28),
             ActionButton(
-              onPressed: onStartSharing,
+              onPressed: controller.start,
               text: 'Generate Share Link',
               icon: Icons.offline_bolt_rounded,
             ),
           ],
-          if (sendError != null) ...[
+          if (controller.error != null) ...[
             const SizedBox(height: 16),
-            ErrorCard(message: sendError!),
+            ErrorCard(message: controller.error!),
           ],
         ],
       ),
@@ -89,7 +71,7 @@ class SendTab extends StatelessWidget {
           color: AppTheme.surface,
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
-            color: sendPath != null ? AppTheme.primary : AppTheme.border,
+            color: controller.path != null ? AppTheme.primary : AppTheme.border,
             width: 2,
           ),
         ),
@@ -147,10 +129,11 @@ class SendTab extends StatelessWidget {
   }
 
   Widget _buildFileDetailCard() {
-    final name = sendPath!.split(Platform.pathSeparator).last.isEmpty
-        ? sendPath!
-        : sendPath!.split(Platform.pathSeparator).last;
-    final isFolder = Directory(sendPath!).existsSync() || folderStats != null;
+    final path = controller.path!;
+    final leaf = path.split(Platform.pathSeparator).last;
+    final name = leaf.isEmpty ? path : leaf;
+    final stats = controller.folderStats;
+    final isFolder = stats != null || Directory(path).existsSync();
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -192,7 +175,7 @@ class SendTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  sendPath!,
+                  path,
                   style: GoogleFonts.robotoMono(
                     fontSize: 11,
                     color: Colors.grey[500],
@@ -200,7 +183,7 @@ class SendTab extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (folderStats != null) ...[
+                if (stats != null) ...[
                   const SizedBox(height: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -212,7 +195,7 @@ class SendTab extends StatelessWidget {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
-                      '${folderStats!.fileCount} ${folderStats!.fileCount == 1 ? "file" : "files"} • ${StorageService.formatBytes(folderStats!.totalBytes)}',
+                      '${stats.fileCount} ${stats.fileCount == 1 ? "file" : "files"} • ${StorageService.formatBytes(stats.totalBytes)}',
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -225,7 +208,8 @@ class SendTab extends StatelessWidget {
             ),
           ),
           IconButton(
-            onPressed: onClearSelection,
+            onPressed: controller.clearSelection,
+            tooltip: 'Clear selection',
             icon: const Icon(Icons.close, color: Colors.grey, size: 18),
           ),
         ],
@@ -234,7 +218,9 @@ class SendTab extends StatelessWidget {
   }
 
   Widget _buildActiveSendCard(BuildContext context) {
-    final fileName = sendPath?.split(Platform.pathSeparator).last ?? 'File';
+    final path = controller.path;
+    final fileName = path?.split(Platform.pathSeparator).last ?? 'File';
+    final ticket = controller.ticket;
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -282,7 +268,7 @@ class SendTab extends StatelessWidget {
                   ],
                 ),
               ),
-              if (isImporting)
+              if (controller.isImporting)
                 const SpinKitRing(
                   color: AppTheme.primary,
                   size: 24,
@@ -296,7 +282,7 @@ class SendTab extends StatelessWidget {
           const Divider(color: AppTheme.border),
           const SizedBox(height: 16),
           Text(
-            sendStatus,
+            controller.status,
             style: GoogleFonts.inter(
               fontSize: 13,
               fontWeight: FontWeight.bold,
@@ -307,13 +293,13 @@ class SendTab extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: LinearProgressIndicator(
-              value: sendProgress,
+              value: controller.progress,
               minHeight: 8,
               backgroundColor: AppTheme.backgroundLight,
               valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.primary),
             ),
           ),
-          if (sendTicket != null) ...[
+          if (ticket != null) ...[
             const SizedBox(height: 24),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -330,7 +316,7 @@ class SendTab extends StatelessWidget {
                 TextButton.icon(
                   onPressed: () => QrDialog.show(
                     context,
-                    ticket: sendTicket!,
+                    ticket: ticket,
                     fileName: fileName,
                   ),
                   icon: const Icon(Icons.qr_code_2_rounded, size: 16),
@@ -354,7 +340,7 @@ class SendTab extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      sendTicket!,
+                      ticket,
                       style: GoogleFonts.robotoMono(
                         fontSize: 12,
                         color: AppTheme.secondary,
@@ -365,7 +351,7 @@ class SendTab extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   IconButton(
-                    onPressed: () => onCopyTicket(sendTicket!),
+                    onPressed: () => onCopyTicket(ticket),
                     icon: const Icon(
                       Icons.content_copy_rounded,
                       color: Colors.grey,
@@ -374,7 +360,7 @@ class SendTab extends StatelessWidget {
                     tooltip: 'Copy Ticket',
                   ),
                   IconButton(
-                    onPressed: () => onShareTicket(sendTicket!),
+                    onPressed: () => onShareTicket(ticket),
                     icon: const Icon(
                       Icons.share_outlined,
                       color: Colors.grey,
@@ -388,15 +374,12 @@ class SendTab extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Recipient can download using this ticket or by scanning the QR code.',
-              style: GoogleFonts.inter(
-                fontSize: 11,
-                color: Colors.grey[600],
-              ),
+              style: GoogleFonts.inter(fontSize: 11, color: Colors.grey[600]),
             ),
           ],
           const SizedBox(height: 28),
           OutlinedButton.icon(
-            onPressed: onStopSharing,
+            onPressed: controller.stop,
             icon: const Icon(Icons.stop_rounded, size: 18),
             label: const Text('Stop Sharing'),
             style: OutlinedButton.styleFrom(

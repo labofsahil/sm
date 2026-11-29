@@ -30,6 +30,10 @@ class AppTheme {
   static const Color border = Color(0xFF24242A);
   static const Color borderSubtle = Color(0xFF1E1E26);
 
+  // Text tokens. Muted is the lightest grey that still clears 4.5:1 against
+  // `background`, so secondary copy stays readable at small sizes.
+  static const Color textMuted = Color(0xFF94A3B8);
+
   // Gradients
   static const LinearGradient backgroundGradient = LinearGradient(
     begin: Alignment.topCenter,

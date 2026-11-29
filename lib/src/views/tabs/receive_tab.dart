@@ -1,45 +1,34 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../controllers/receive_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common/action_button.dart';
 import '../../widgets/common/error_card.dart';
 
 class ReceiveTab extends StatelessWidget {
+  final ReceiveController controller;
   final TextEditingController ticketController;
   final TextEditingController destController;
-  final bool isReceiving;
-  final String receiveStatus;
-  final double receiveProgress;
-  final String? receiveSpeed;
-  final String? elapsedTime;
-  final String? receiveError;
   final VoidCallback onPickDestFolder;
   final VoidCallback onShowStorageInfo;
-  final VoidCallback onStartDownloading;
-  final VoidCallback onCancelDownloading;
 
   const ReceiveTab({
     super.key,
+    required this.controller,
     required this.ticketController,
     required this.destController,
-    required this.isReceiving,
-    required this.receiveStatus,
-    required this.receiveProgress,
-    this.receiveSpeed,
-    this.elapsedTime,
-    required this.receiveError,
     required this.onPickDestFolder,
     required this.onShowStorageInfo,
-    required this.onStartDownloading,
-    required this.onCancelDownloading,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (isReceiving) {
+    if (controller.isReceiving) {
       return SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: _buildActiveReceiveCard(),
@@ -61,23 +50,21 @@ class ReceiveTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _buildTextField(
-            controller: ticketController,
-            label: 'Enter Share Ticket',
-            hint: 'Paste the ticket string here...',
-            icon: Icons.vpn_key_rounded,
-          ),
+          _buildTicketField(context),
           const SizedBox(height: 18),
           _buildFolderField(),
           const SizedBox(height: 28),
           ActionButton(
-            onPressed: onStartDownloading,
+            onPressed: () => controller.start(
+              ticket: ticketController.text,
+              destination: destController.text,
+            ),
             text: 'Download Files',
             icon: Icons.download_rounded,
           ),
-          if (receiveError != null) ...[
+          if (controller.error != null) ...[
             const SizedBox(height: 20),
-            ErrorCard(message: receiveError!),
+            ErrorCard(message: controller.error!),
           ],
         ],
       ),
@@ -85,6 +72,7 @@ class ReceiveTab extends StatelessWidget {
   }
 
   Widget _buildActiveReceiveCard() {
+    final speed = controller.speed;
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -145,7 +133,7 @@ class ReceiveTab extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  receiveStatus,
+                  controller.status,
                   style: GoogleFonts.inter(
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
@@ -155,57 +143,55 @@ class ReceiveTab extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (receiveSpeed != null || elapsedTime != null)
-                Row(
-                  children: [
-                    if (receiveSpeed != null && receiveSpeed!.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        margin: const EdgeInsets.only(left: 8),
-                        decoration: BoxDecoration(
-                          color: AppTheme.secondary.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          receiveSpeed!,
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.secondaryLight,
-                          ),
+              Row(
+                children: [
+                  if (speed != null && speed.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      margin: const EdgeInsets.only(left: 8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.secondary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        speed,
+                        style: GoogleFonts.inter(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.secondaryLight,
                         ),
                       ),
-                    if (elapsedTime != null && elapsedTime!.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        margin: const EdgeInsets.only(left: 6),
-                        decoration: BoxDecoration(
-                          color: AppTheme.borderSubtle,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          elapsedTime!,
-                          style: GoogleFonts.robotoMono(
-                            fontSize: 11,
-                            color: Colors.grey[400],
-                          ),
-                        ),
+                    ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    margin: const EdgeInsets.only(left: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.borderSubtle,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      controller.elapsed,
+                      style: GoogleFonts.robotoMono(
+                        fontSize: 11,
+                        color: AppTheme.textMuted,
                       ),
-                  ],
-                ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 12),
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: LinearProgressIndicator(
-              value: receiveProgress,
+              value: controller.progress,
               minHeight: 8,
               backgroundColor: AppTheme.backgroundLight,
               valueColor: const AlwaysStoppedAnimation<Color>(
@@ -215,7 +201,7 @@ class ReceiveTab extends StatelessWidget {
           ),
           const SizedBox(height: 28),
           OutlinedButton.icon(
-            onPressed: onCancelDownloading,
+            onPressed: controller.cancel,
             icon: const Icon(Icons.close_rounded, size: 18),
             label: const Text('Cancel Download'),
             style: OutlinedButton.styleFrom(
@@ -234,12 +220,7 @@ class ReceiveTab extends StatelessWidget {
     );
   }
 
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String label,
-    required String hint,
-    required IconData icon,
-  }) {
+  Widget _buildTicketField(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
         color: AppTheme.surface,
@@ -247,22 +228,57 @@ class ReceiveTab extends StatelessWidget {
         border: Border.all(color: AppTheme.border),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: TextField(
-        controller: controller,
-        style: GoogleFonts.inter(color: Colors.white, fontSize: 14),
-        decoration: InputDecoration(
-          icon: Icon(icon, color: AppTheme.primaryLight, size: 20),
-          border: InputBorder.none,
-          labelText: label,
-          labelStyle: GoogleFonts.inter(color: Colors.grey[500], fontSize: 13),
-          hintText: hint,
-          hintStyle: GoogleFonts.inter(color: Colors.grey[700], fontSize: 13),
-        ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.vpn_key_rounded,
+            color: AppTheme.primaryLight,
+            size: 20,
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: TextField(
+              controller: ticketController,
+              style: GoogleFonts.inter(color: Colors.white, fontSize: 14),
+              textInputAction: TextInputAction.go,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                labelText: 'Enter Share Ticket',
+                labelStyle: GoogleFonts.inter(
+                  color: AppTheme.textMuted,
+                  fontSize: 13,
+                ),
+                hintText: 'Paste the ticket string here...',
+                hintStyle: GoogleFonts.inter(
+                  color: AppTheme.textMuted.withValues(alpha: 0.7),
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: () async {
+              final data = await Clipboard.getData(Clipboard.kTextPlain);
+              final text = data?.text?.trim();
+              if (text == null || text.isEmpty) return;
+              ticketController.text = text;
+            },
+            icon: const Icon(
+              Icons.content_paste_rounded,
+              color: AppTheme.textMuted,
+              size: 20,
+            ),
+            tooltip: 'Paste ticket',
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildFolderField() {
+    final locked = Platform.isAndroid || Platform.isIOS;
     return Container(
       decoration: BoxDecoration(
         color: AppTheme.surface,
@@ -281,18 +297,16 @@ class ReceiveTab extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: destController,
-              readOnly: Platform.isAndroid || Platform.isIOS,
+              readOnly: locked,
               style: GoogleFonts.inter(
-                color: (Platform.isAndroid || Platform.isIOS)
-                    ? Colors.grey[400]
-                    : Colors.white,
+                color: locked ? AppTheme.textMuted : Colors.white,
                 fontSize: 14,
               ),
               decoration: InputDecoration(
                 border: InputBorder.none,
                 labelText: 'Destination Directory',
                 labelStyle: GoogleFonts.inter(
-                  color: Colors.grey[500],
+                  color: AppTheme.textMuted,
                   fontSize: 13,
                 ),
               ),

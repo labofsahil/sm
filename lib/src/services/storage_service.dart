@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -13,15 +14,17 @@ class FolderStats {
 }
 
 class StorageService {
-  static const MethodChannel _channel =
-      MethodChannel('com.example.my_app/storage');
+  static const MethodChannel _channel = MethodChannel(
+    'com.example.my_app/storage',
+  );
 
   /// Check whether the app has external storage permissions (or All Files Access on Android 11+).
   static Future<bool> checkStoragePermission() async {
     if (!Platform.isAndroid) return true;
     try {
-      final bool? granted =
-          await _channel.invokeMethod<bool>('checkStoragePermission');
+      final bool? granted = await _channel.invokeMethod<bool>(
+        'checkStoragePermission',
+      );
       return granted ?? false;
     } catch (_) {
       return false;
@@ -32,13 +35,61 @@ class StorageService {
   static Future<bool> requestStoragePermission() async {
     if (!Platform.isAndroid) return true;
     try {
-      final bool? result =
-          await _channel.invokeMethod<bool>('requestStoragePermission');
+      final bool? result = await _channel.invokeMethod<bool>(
+        'requestStoragePermission',
+      );
       return result ?? false;
     } catch (_) {
       return false;
     }
   }
+
+  /// Directory received files are saved to by default.
+  ///
+  /// The first candidate the app can actually write to wins: on Android this
+  /// is `Download/Sendme` only when All Files Access was granted, otherwise the
+  /// app-scoped external directory, which never needs a permission.
+  static Future<String> defaultReceiveDirectory() async {
+    final candidates = <String>[];
+    if (Platform.isAndroid) {
+      if (await checkStoragePermission()) {
+        candidates.add('/storage/emulated/0/Download/Sendme');
+      }
+      final external = await getExternalStorageDirectory();
+      if (external != null) candidates.add('${external.path}/Sendme');
+    } else if (Platform.isIOS) {
+      candidates.add(
+        '${(await getApplicationDocumentsDirectory()).path}/Sendme',
+      );
+    } else {
+      final downloads = await getDownloadsDirectory();
+      if (downloads != null) candidates.add('${downloads.path}/Sendme');
+    }
+    candidates.add('${(await getApplicationDocumentsDirectory()).path}/Sendme');
+
+    for (final path in candidates) {
+      if (await isDirectoryWritable(path)) return path;
+    }
+    return candidates.last;
+  }
+
+  /// Creates [path] when needed and checks the app may write into it.
+  static Future<bool> isDirectoryWritable(String path) async {
+    try {
+      final dir = Directory(path);
+      await dir.create(recursive: true);
+      final probe = File('${dir.path}/.sendme_write_probe');
+      await probe.writeAsString('');
+      await probe.delete();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Scratch space the Rust side stages imported files in.
+  static Future<String> tempDirectory() async =>
+      (await getTemporaryDirectory()).path;
 
   /// Trigger Android MediaScanner so downloaded files show up in Gallery/Files apps.
   static Future<void> scanFiles(List<String> paths) async {
@@ -52,8 +103,9 @@ class StorageService {
   static Future<bool> openFolder(String path) async {
     if (!Platform.isAndroid) return false;
     try {
-      final bool? success =
-          await _channel.invokeMethod<bool>('openFolder', {'path': path});
+      final bool? success = await _channel.invokeMethod<bool>('openFolder', {
+        'path': path,
+      });
       return success ?? false;
     } catch (_) {
       return false;
@@ -67,8 +119,10 @@ class StorageService {
     try {
       final dir = Directory(folderPath);
       if (await dir.exists()) {
-        await for (final entity
-            in dir.list(recursive: true, followLinks: false)) {
+        await for (final entity in dir.list(
+          recursive: true,
+          followLinks: false,
+        )) {
           if (entity is File) {
             count++;
             try {
@@ -82,7 +136,8 @@ class StorageService {
   }
 
   /// Format dynamic byte values (BigInt, int, num, double) into human readable strings.
-  static String formatBytes(dynamic bytes) {    if (bytes == null) return '0 B';
+  static String formatBytes(dynamic bytes) {
+    if (bytes == null) return '0 B';
     double size;
     if (bytes is BigInt) {
       size = bytes.toDouble();
@@ -122,8 +177,9 @@ class StorageService {
   static Future<void> saveHistory(List<TransferItem> items) async {
     final file = await _historyFile();
     final tempFile = File('${file.path}.tmp');
-    await tempFile
-        .writeAsString(jsonEncode(items.map((e) => e.toJson()).toList()));
+    await tempFile.writeAsString(
+      jsonEncode(items.map((e) => e.toJson()).toList()),
+    );
     try {
       await tempFile.rename(file.path);
     } catch (_) {
