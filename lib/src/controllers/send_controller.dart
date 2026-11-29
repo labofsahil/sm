@@ -31,11 +31,13 @@ class SendController extends ChangeNotifier {
   FolderStats? _folderStats;
   bool _isSending = false;
   bool _isImporting = false;
+  bool _isPreparing = false;
   String? _ticket;
   String _status = '';
   double _progress = 0;
   String? _error;
   StreamSubscription<SendProgress>? _sub;
+  Future<void>? _shareStarted;
   int _generation = 0;
   bool _disposed = false;
 
@@ -79,7 +81,7 @@ class SendController extends ChangeNotifier {
 
   /// Imports [path] into the blob store and starts publishing a ticket.
   Future<void> start() async {
-    if (_isSending) return;
+    if (_isSending || _isImporting || _isPreparing) return;
     final generation = ++_generation;
     final path = _path;
     if (path == null || path == '/' || path == '\\') {
@@ -89,6 +91,7 @@ class SendController extends ChangeNotifier {
     }
 
     _error = null;
+    _isPreparing = true;
     _isImporting = true;
     _progress = 0;
     _status = 'Preparing...';
@@ -126,12 +129,13 @@ class SendController extends ChangeNotifier {
                 },
                 sharing: (ticket) {
                   _isImporting = false;
+                  _isPreparing = false;
                   _isSending = true;
                   _ticket = ticket;
                   _status = 'Active & Available';
                   _progress = 1.0;
                   notifyListeners();
-                  onShareStarted?.call(
+                  _shareStarted = _recordShareStart(
                     TransferItem(
                       isSend: true,
                       path: path,
@@ -145,6 +149,7 @@ class SendController extends ChangeNotifier {
                 },
                 failed: (error) {
                   _isImporting = false;
+                  _isPreparing = false;
                   _isSending = false;
                   _error = error;
                   _status = 'Failed: $error';
@@ -155,6 +160,7 @@ class SendController extends ChangeNotifier {
             onError: (Object error) {
               if (_disposed || generation != _generation) return;
               _isImporting = false;
+              _isPreparing = false;
               _isSending = false;
               _error = error.toString();
               _status = 'Error: $error';
@@ -164,6 +170,7 @@ class SendController extends ChangeNotifier {
     } catch (error) {
       if (_disposed || generation != _generation) return;
       _isImporting = false;
+      _isPreparing = false;
       _isSending = false;
       _error = error.toString();
       _status = 'Error: $error';
@@ -171,10 +178,22 @@ class SendController extends ChangeNotifier {
     }
   }
 
+  /// Keeps the history write for a fresh share so [stop] can wait for the entry
+  /// to exist before marking the same ticket stopped.
+  Future<void>? _recordShareStart(TransferItem item) {
+    final onShareStarted = this.onShareStarted;
+    if (onShareStarted == null) return null;
+    return onShareStarted(item).catchError((Object error) {
+      debugPrint('Failed to record the share in history: $error');
+    });
+  }
+
   /// Stops publishing and gives the Rust node back.
   Future<void> stop() async {
     final ticket = _ticket;
-    _generation++;
+    final shareStarted = _shareStarted;
+    _shareStarted = null;
+    final generation = ++_generation;
     await _sub?.cancel();
     _sub = null;
     try {
@@ -183,13 +202,20 @@ class SendController extends ChangeNotifier {
       debugPrint('Failed to stop sharing: $error');
     }
     if (_disposed) return;
-    _isSending = false;
-    _isImporting = false;
-    _ticket = null;
-    _progress = 0.0;
-    _status = '';
-    notifyListeners();
-    if (ticket != null) await onShareStopped?.call(ticket);
+    if (generation == _generation) {
+      _isSending = false;
+      _isImporting = false;
+      _ticket = null;
+      _progress = 0.0;
+      _status = '';
+      notifyListeners();
+    }
+    if (ticket != null) {
+      await shareStarted;
+      if (_disposed) return;
+      await onShareStopped?.call(ticket);
+    }
+    if (generation == _generation) _isPreparing = false;
   }
 
   @override

@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_app/src/controllers/receive_controller.dart';
 import 'package:my_app/src/models/transfer_item.dart';
 import 'package:my_app/src/rust/api/sendme.dart';
+import 'package:my_app/src/services/storage_service.dart';
 
 import 'fake_sendme_bridge.dart';
 
@@ -140,5 +143,70 @@ void main() {
     expect(ReceiveController.formatSpeed(2 * 1024 * 1024), '2.0 MB/s');
     expect(ReceiveController.formatSpeed(2048), '2 KB/s');
     expect(ReceiveController.formatSpeed(0), '0 KB/s');
+  });
+
+  test('refuses /sys and /proc and everything inside them', () async {
+    for (final destination in ['/sys', '/sys/', '/proc', '/proc/self/fd']) {
+      await controller.start(ticket: 'ticket-1', destination: destination);
+
+      expect(controller.error, contains('root or system'), reason: destination);
+    }
+
+    expect(bridge.startReceiveCalls, 0);
+  });
+
+  test('allows folders that only share the /sys or /proc prefix', () async {
+    await controller.start(ticket: 'ticket-1', destination: '/sys-backups');
+    expect(controller.error, isNull);
+    expect(bridge.lastDestination, '/sys-backups');
+
+    await controller.cancel();
+    await controller.start(
+      ticket: 'ticket-2',
+      destination: '/procurement/incoming',
+    );
+
+    expect(controller.error, isNull);
+    expect(bridge.lastDestination, '/procurement/incoming');
+    expect(controller.isReceiving, isTrue);
+  });
+
+  group('StorageService.isDirectoryWritable', () {
+    late Directory destination;
+
+    setUp(() {
+      destination = Directory.systemTemp.createTempSync('sendme-probe-');
+    });
+
+    tearDown(() {
+      if (destination.existsSync()) destination.deleteSync(recursive: true);
+    });
+
+    test('leaves existing destination files untouched', () async {
+      final existing = File('${destination.path}/.sendme_write_probe')
+        ..writeAsStringSync('keep me');
+
+      expect(
+        await StorageService.isDirectoryWritable(destination.path),
+        isTrue,
+      );
+
+      expect(existing.existsSync(), isTrue);
+      expect(existing.readAsStringSync(), 'keep me');
+      expect(
+        destination.listSync().map((entity) => entity.path.split('/').last),
+        ['.sendme_write_probe'],
+      );
+    });
+
+    test('reports a missing parent it cannot create', () async {
+      final blocked = File('${destination.path}/file')
+        ..writeAsStringSync('not a directory');
+
+      expect(
+        await StorageService.isDirectoryWritable('${blocked.path}/nested'),
+        isFalse,
+      );
+    });
   });
 }

@@ -14,6 +14,8 @@ class FolderStats {
 }
 
 class StorageService {
+  static int _probeCounter = 0;
+
   static const MethodChannel _channel = MethodChannel(
     'com.example.my_app/storage',
   );
@@ -74,16 +76,28 @@ class StorageService {
   }
 
   /// Creates [path] when needed and checks the app may write into it.
+  ///
+  /// The check happens in a uniquely named directory of its own, so a failed or
+  /// interrupted probe can never touch files that already exist in [path].
   static Future<bool> isDirectoryWritable(String path) async {
+    Directory? probeDir;
     try {
       final dir = Directory(path);
       await dir.create(recursive: true);
-      final probe = File('${dir.path}/.sendme_write_probe');
-      await probe.writeAsString('');
-      await probe.delete();
+      probeDir = await Directory(
+        '${dir.path}/.sendme_write_probe_'
+        '${DateTime.now().microsecondsSinceEpoch}_${_probeCounter++}',
+      ).create();
+      await File('${probeDir.path}/probe').writeAsString('');
       return true;
     } catch (_) {
       return false;
+    } finally {
+      if (probeDir != null) {
+        try {
+          await probeDir.delete(recursive: true);
+        } catch (_) {}
+      }
     }
   }
 

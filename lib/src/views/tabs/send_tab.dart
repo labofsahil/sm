@@ -30,7 +30,7 @@ class SendTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (controller.isSending) {
+    if (controller.isImporting || controller.isSending) {
       return SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: _buildActiveSendCard(context),

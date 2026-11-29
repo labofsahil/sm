@@ -83,19 +83,36 @@ class _DashboardPageState extends State<DashboardPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_send.stop());
-    unawaited(_receive.cancel());
     _logs
       ..removeListener(_followLogTail)
       ..dispose();
-    _history.dispose();
-    _send.dispose();
-    _receive.dispose();
     _tabController.dispose();
     _ticketController.dispose();
     _destController.dispose();
     _logsScrollController.dispose();
     super.dispose();
+    unawaited(_shutDownTransfers());
+  }
+
+  /// Stops the native side first and only then disposes the controllers, so a
+  /// share stopped by leaving the page still finishes its history transition
+  /// instead of leaving the entry stuck at `Sharing`.
+  Future<void> _shutDownTransfers() async {
+    try {
+      await _send.stop();
+    } catch (error) {
+      debugPrint('Failed to stop sharing while leaving the page: $error');
+    }
+    try {
+      await _receive.cancel();
+    } catch (error) {
+      debugPrint(
+        'Failed to cancel the download while leaving the page: $error',
+      );
+    }
+    _history.dispose();
+    _send.dispose();
+    _receive.dispose();
   }
 
   /// `Download/Sendme` only when it is writable, otherwise an app-scoped
@@ -132,6 +149,7 @@ class _DashboardPageState extends State<DashboardPage>
       if (path == null || !mounted) return;
       _send.select(path);
     } catch (error) {
+      if (!mounted) return;
       _send.reportError('Error picking file: $error');
     }
   }
@@ -163,6 +181,7 @@ class _DashboardPageState extends State<DashboardPage>
       if (!mounted) return;
       _send.select(selectedPath, stats: stats);
     } catch (error) {
+      if (!mounted) return;
       _send.reportError('Error picking folder: $error');
     }
   }
@@ -270,8 +289,9 @@ class _DashboardPageState extends State<DashboardPage>
 
   void _showSnackBar(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _copyLogsToClipboard() {

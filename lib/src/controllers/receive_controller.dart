@@ -73,8 +73,9 @@ class ReceiveController extends ChangeNotifier {
     final ticketStr = ticket.trim();
     final dest = destination.trim();
     if (ticketStr.isEmpty || dest.isEmpty) return;
-    if (dest == '/' || dest.startsWith('/sys') || dest.startsWith('/proc')) {
-      _error = 'Cannot save to root or system directories. Please choose a valid writable folder.';
+    if (_isForbiddenDestination(dest)) {
+      _error =
+          'Cannot save to root or system directories. Please choose a valid writable folder.';
       notifyListeners();
       return;
     }
@@ -246,6 +247,18 @@ class ReceiveController extends ChangeNotifier {
   void _stopMetrics() {
     _metricsTimer?.cancel();
     _metricsTimer = null;
+  }
+
+  /// True for the filesystem root and for `/sys` and `/proc` themselves and
+  /// anything inside them. Paths that merely share the prefix, such as
+  /// `/sys-backups` or `/procurement/incoming`, are allowed.
+  static bool _isForbiddenDestination(String dest) {
+    final normalized = dest.replaceFirst(RegExp(r'/+$'), '');
+    if (normalized.isEmpty) return true;
+    for (final root in const ['/sys', '/proc']) {
+      if (normalized == root || normalized.startsWith('$root/')) return true;
+    }
+    return false;
   }
 
   @override

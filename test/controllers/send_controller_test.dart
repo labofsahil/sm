@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_app/src/controllers/send_controller.dart';
 import 'package:my_app/src/models/transfer_item.dart';
@@ -115,5 +117,76 @@ void main() {
     controller.clearSelection();
     expect(controller.path, isNull);
     expect(controller.folderStats, isNull);
+  });
+
+  test('ignores another start while the import is still running', () async {
+    controller.select('/data/report.pdf');
+
+    await controller.start();
+    await controller.start();
+
+    expect(bridge.startSendCalls, 1);
+
+    bridge.sendEvents.add(SendProgress.sharing(ticket: 'ticket-1'));
+    await pumpEventQueue();
+
+    expect(controller.ticket, 'ticket-1');
+    expect(bridge.startSendCalls, 1);
+  });
+
+  test('stop during preparation releases the busy guard', () async {
+    controller.select('/data/report.pdf');
+    await controller.start();
+
+    await controller.stop();
+    await controller.start();
+
+    expect(bridge.startSendCalls, 2);
+  });
+
+  test('marks a share stopped only after its history entry exists', () async {
+    final entryWritten = Completer<void>();
+    final order = <String>[];
+    final slow = SendController(
+      bridge: bridge,
+      tempDirectory: () async => '/tmp',
+      onShareStarted: (item) async {
+        order.add('history-add');
+        await entryWritten.future;
+        order.add('history-added');
+      },
+      onShareStopped: (ticket) async => order.add('stopped:$ticket'),
+    );
+    addTearDown(slow.dispose);
+
+    slow.select('/data/report.pdf');
+    await slow.start();
+    bridge.sendEvents.add(SendProgress.sharing(ticket: 'ticket-9'));
+    await pumpEventQueue();
+
+    final stopping = slow.stop();
+    await pumpEventQueue();
+    expect(order, ['history-add']);
+
+    entryWritten.complete();
+    await stopping;
+
+    expect(order, ['history-add', 'history-added', 'stopped:ticket-9']);
+  });
+
+  test('overlapping stops reset the session once', () async {
+    controller.select('/data/report.pdf');
+    await controller.start();
+    bridge.sendEvents.add(SendProgress.sharing(ticket: 'ticket-1'));
+    await pumpEventQueue();
+
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+
+    await Future.wait([controller.stop(), controller.stop()]);
+
+    expect(notifications, 1);
+    expect(controller.isSending, isFalse);
+    expect(controller.ticket, isNull);
   });
 }
