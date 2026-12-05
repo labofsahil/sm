@@ -1,4 +1,4 @@
-# my_app
+# Sendme
 
 A new Flutter project.
 

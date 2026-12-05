@@ -309,21 +309,17 @@ class _HistoryTabState extends State<HistoryTab> {
                                       padding: const EdgeInsets.all(6),
                                       constraints: const BoxConstraints(),
                                       onPressed: () {
-                                        if (item.files.isNotEmpty) {
-                                          // ignore: deprecated_member_use
-                                          Share.shareXFiles(
-                                            item.files
+                                        final files = item.files.isNotEmpty
+                                            ? item.files
                                                 .map((f) => XFile(f))
-                                                .toList(),
+                                                .toList()
+                                            : [XFile(item.path)];
+                                        SharePlus.instance.share(
+                                          ShareParams(
+                                            files: files,
                                             subject: 'Shared from Sendme',
-                                          );
-                                        } else {
-                                          // ignore: deprecated_member_use
-                                          Share.shareXFiles(
-                                            [XFile(item.path)],
-                                            subject: 'Shared from Sendme',
-                                          );
-                                        }
+                                          ),
+                                        );
                                       },
                                     ),
                                   ],
