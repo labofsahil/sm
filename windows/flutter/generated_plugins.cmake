@@ -3,13 +3,13 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
-  share_plus
   url_launcher_windows
+  share_plus
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
   jni
-  rust_lib_my_app
+  rust_lib_sendme
 )
 
 set(PLUGIN_BUNDLED_LIBRARIES)

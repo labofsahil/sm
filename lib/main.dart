@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:my_app/src/rust/frb_generated.dart';
-import 'package:my_app/src/theme/app_theme.dart';
-import 'package:my_app/src/views/dashboard_page.dart';
+import 'package:sendme/src/rust/frb_generated.dart';
+import 'package:sendme/src/theme/app_theme.dart';
+import 'package:sendme/src/views/dashboard_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

@@ -3112,7 +3112,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rust_lib_my_app"
+name = "rust_lib_sendme"
 version = "0.1.0"
 dependencies = [
  "anyhow",
