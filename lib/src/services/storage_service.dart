@@ -14,7 +14,7 @@ class FolderStats {
 
 class StorageService {
   static const MethodChannel _channel =
-      MethodChannel('com.example.my_app/storage');
+      MethodChannel('com.sendme.app/storage');
 
   /// Check whether the app has external storage permissions (or All Files Access on Android 11+).
   static Future<bool> checkStoragePermission() async {
@@ -55,6 +55,45 @@ class StorageService {
       final bool? success =
           await _channel.invokeMethod<bool>('openFolder', {'path': path});
       return success ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Resolves the platform Sendme folder downloads are saved into by default.
+  ///
+  /// Android asks the host app for `Download/Sendme`; other platforms use the
+  /// downloads directory, falling back to app documents. Returns null when no
+  /// writable location exists, so the caller can ask the user to pick a folder.
+  static Future<String?> defaultDownloadDirectory() async {
+    try {
+      if (Platform.isAndroid) {
+        final String? path =
+            await _channel.invokeMethod<String>('defaultDownloadDirectory');
+        if (path == null || path.isEmpty) return null;
+        return await _isWritable(path) ? path : null;
+      }
+      final Directory? downloads = await getDownloadsDirectory();
+      final Directory base =
+          downloads ?? await getApplicationDocumentsDirectory();
+      final Directory dir = Directory(
+        '${base.path}${Platform.pathSeparator}Sendme',
+      );
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      return await _isWritable(dir.path) ? dir.path : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> _isWritable(String folder) async {
+    try {
+      final probe = File('$folder${Platform.pathSeparator}.sendme_probe');
+      await probe.writeAsString('');
+      await probe.delete();
+      return true;
     } catch (_) {
       return false;
     }
