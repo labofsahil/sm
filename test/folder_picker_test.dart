@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_app/src/widgets/folder_picker_modal.dart';
+import 'package:sendme/src/widgets/folder_picker_modal.dart';
 
 void main() {
   testWidgets(

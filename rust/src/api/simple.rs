@@ -65,7 +65,7 @@ pub fn greet(name: String) -> String {
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        EnvFilter::new("info,iroh=debug,iroh_blobs=debug,iroh_relay=debug,rust_lib_my_app=debug")
+        EnvFilter::new("info,iroh=debug,iroh_blobs=debug,iroh_relay=debug,rust_lib_sendme=debug")
     });
     let _ = tracing_subscriber::registry()
         .with(filter)

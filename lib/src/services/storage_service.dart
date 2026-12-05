@@ -14,7 +14,7 @@ class FolderStats {
 
 class StorageService {
   static const MethodChannel _channel =
-      MethodChannel('com.example.my_app/storage');
+      MethodChannel('com.sendme.app/storage');
 
   /// Check whether the app has external storage permissions (or All Files Access on Android 11+).
   static Future<bool> checkStoragePermission() async {

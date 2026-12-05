@@ -19,7 +19,7 @@ mod frb_generated;
 /// Must be called with valid JNI environment and context pointers by the Android JVM runtime.
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_example_my_1app_MainActivity_initNdkContext(
+pub unsafe extern "system" fn Java_com_sendme_1app_MainActivity_initNdkContext(
     mut unowned_env: jni::EnvUnowned,
     _this: jni::sys::jobject,
     context: jni::sys::jobject,

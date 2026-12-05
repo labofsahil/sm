@@ -42,8 +42,9 @@ class QrDialog extends StatelessWidget {
   }
 
   void _shareTicket() {
-    // ignore: deprecated_member_use
-    Share.share(ticket, subject: 'Sendme P2P Ticket');
+    SharePlus.instance.share(
+      ShareParams(text: ticket, subject: 'Sendme P2P Ticket'),
+    );
   }
 
   @override
