@@ -1,15 +1,14 @@
-import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../theme/app_theme.dart';
+import '../../widgets/common/surfaces.dart';
 
 enum LogLevelFilter { all, error, warn, info, debug }
 
+/// The diagnostics screen: plain words, a filter, a search and the raw lines
+/// in a tidy console.
 class LogsTab extends StatefulWidget {
-  final List<String> logs;
-  final ScrollController scrollController;
-  final VoidCallback onCopyLogs;
-  final VoidCallback onClearLogs;
-
   const LogsTab({
     super.key,
     required this.logs,
@@ -18,331 +17,265 @@ class LogsTab extends StatefulWidget {
     required this.onClearLogs,
   });
 
+  final List<String> logs;
+  final ScrollController scrollController;
+  final VoidCallback onCopyLogs;
+  final VoidCallback onClearLogs;
+
   @override
   State<LogsTab> createState() => _LogsTabState();
 }
 
 class _LogsTabState extends State<LogsTab> {
+  final TextEditingController _search = TextEditingController();
   LogLevelFilter _selectedLevel = LogLevelFilter.all;
-  final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _searchController.addListener(() {
-      setState(() {
-        _searchQuery = _searchController.text.trim().toLowerCase();
-      });
-    });
-  }
 
   @override
   void dispose() {
-    _searchController.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  List<String> get _filteredLogs {
-    return widget.logs.where((line) {
-      final lower = line.toLowerCase();
-      // Level filter
-      if (_selectedLevel == LogLevelFilter.error) {
-        if (!lower.contains('[error]') && !lower.contains('error'))
-          return false;
-      } else if (_selectedLevel == LogLevelFilter.warn) {
-        if (!lower.contains('[warn]') && !lower.contains('warn')) return false;
-      } else if (_selectedLevel == LogLevelFilter.info) {
-        if (!lower.contains('[info]') && !lower.contains('info')) return false;
-      } else if (_selectedLevel == LogLevelFilter.debug) {
-        if (!lower.contains('[debug]') && !lower.contains('debug'))
-          return false;
-      }
-
-      // Search text filter
-      if (_searchQuery.isNotEmpty && !lower.contains(_searchQuery)) {
-        return false;
-      }
-
-      return true;
-    }).toList();
+  bool _matchesLevel(String line) {
+    final lower = line.toLowerCase();
+    return switch (_selectedLevel) {
+      LogLevelFilter.all => true,
+      LogLevelFilter.error =>
+        lower.contains('[error]') || lower.contains('error'),
+      LogLevelFilter.warn =>
+        lower.contains('[warn]') ||
+            lower.contains('warning') ||
+            lower.contains('warn'),
+      LogLevelFilter.info => lower.contains('[info]') || lower.contains('info'),
+      LogLevelFilter.debug =>
+        lower.contains('[debug]') || lower.contains('debug'),
+    };
   }
 
-  Color _getLineColor(String line) {
+  List<String> get _visible {
+    final query = _search.text.trim().toLowerCase();
+    return widget.logs
+        .where(_matchesLevel)
+        .where((line) => query.isEmpty || line.toLowerCase().contains(query))
+        .toList(growable: false);
+  }
+
+  Color _lineColor(String line) {
     final lower = line.toLowerCase();
     if (lower.contains('[error]') || lower.contains('error')) {
-      return AppTheme.errorAccentColor;
-    } else if (lower.contains('[warn]') || lower.contains('warn')) {
-      return AppTheme.warningAccentColor;
-    } else if (lower.contains('[info]')) {
-      return AppTheme.emeraldAccentColor;
-    } else if (lower.contains('[debug]')) {
-      return AppTheme.secondaryLight;
+      return AppColors.danger;
     }
-    return Colors.grey[400]!;
+    if (lower.contains('[warn]') || lower.contains('warn')) {
+      return AppColors.warning;
+    }
+    if (lower.contains('[debug]') || lower.contains('debug')) {
+      return AppColors.muted;
+    }
+    return AppColors.text;
   }
 
   @override
   Widget build(BuildContext context) {
-    final filtered = _filteredLogs;
+    final visible = _visible;
+    final total = widget.logs.length;
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Controls Header
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
-          child: Column(
-            children: [
-              // Title block and actions: the title takes the space it needs
-              // and ellipsizes, so the two icon buttons never get pushed off.
-              Row(
-                children: [
-                  const Icon(
-                    Icons.terminal_rounded,
-                    color: AppTheme.primaryLight,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Rust Debug Logs',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.inter(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                          ),
-                        ),
-                        Text(
-                          '${filtered.length} of ${widget.logs.length} lines',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.inter(
-                            color: Colors.grey[500],
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: widget.logs.isEmpty ? null : widget.onCopyLogs,
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    tooltip: 'Copy logs',
-                    color: Colors.grey[300],
-                    disabledColor: Colors.grey[700],
-                    constraints: const BoxConstraints(
-                      minWidth: 44,
-                      minHeight: 44,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: widget.logs.isEmpty ? null : widget.onClearLogs,
-                    icon: const Icon(Icons.delete_sweep_rounded, size: 18),
-                    tooltip: 'Clear logs',
-                    color: Colors.grey[300],
-                    disabledColor: Colors.grey[700],
-                    constraints: const BoxConstraints(
-                      minWidth: 44,
-                      minHeight: 44,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-
-              // Search & Filter row
-              Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: Container(
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppTheme.surface,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  padding: const EdgeInsets.only(left: 12, right: 4),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.search_rounded,
-                        color: Colors.grey,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _searchController,
-                          keyboardAppearance: Brightness.dark,
-                          style: GoogleFonts.inter(
-                            color: Colors.white,
-                            fontSize: 12,
-                          ),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            border: InputBorder.none,
-                            hintText: 'Search logs...',
-                            hintStyle: GoogleFonts.inter(
-                              color: Colors.grey[600],
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_searchQuery.isNotEmpty)
-                        IconButton(
-                          onPressed: _searchController.clear,
-                          tooltip: 'Clear search',
-                          padding: EdgeInsets.zero,
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            color: Colors.grey,
-                            size: 16,
-                          ),
-                          constraints: const BoxConstraints(
-                            minWidth: 36,
-                            minHeight: 36,
-                          ),
-                        ),
-                    ],
-                  ),
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.xl,
+            AppSpace.xxl,
+            AppSpace.sm,
+            AppSpace.md,
+          ),
+          child: SectionHeader(
+            title: 'Logs',
+            caption: '${visible.length} of $total lines',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                QuietIconAction(
+                  icon: FLucideIcons.copy,
+                  label: 'Copy logs',
+                  onPress: widget.onCopyLogs,
                 ),
-              ),
-              const SizedBox(height: 10),
-
-              // Log level filter chips
-              Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: SizedBox(
-                  height: 40,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      _buildLevelChip('ALL', LogLevelFilter.all),
-                      const SizedBox(width: 6),
-                      _buildLevelChip(
-                        'ERROR',
-                        LogLevelFilter.error,
-                        color: AppTheme.errorColor,
-                      ),
-                      const SizedBox(width: 6),
-                      _buildLevelChip(
-                        'WARN',
-                        LogLevelFilter.warn,
-                        color: AppTheme.warningColor,
-                      ),
-                      const SizedBox(width: 6),
-                      _buildLevelChip(
-                        'INFO',
-                        LogLevelFilter.info,
-                        color: AppTheme.emeraldColor,
-                      ),
-                      const SizedBox(width: 6),
-                      _buildLevelChip(
-                        'DEBUG',
-                        LogLevelFilter.debug,
-                        color: AppTheme.secondary,
-                      ),
-                    ],
-                  ),
+                QuietIconAction(
+                  icon: FLucideIcons.trash2,
+                  label: 'Clear logs',
+                  onPress: widget.onClearLogs,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-
-        // Terminal Log Container
-        Expanded(
-          child: Container(
-            margin: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceDark,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppTheme.borderSubtle),
-            ),
-            child: filtered.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.hourglass_empty_rounded,
-                          color: Colors.grey[700],
-                          size: 36,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          widget.logs.isEmpty
-                              ? 'No logs yet.\nStart a send or receive operation to see logs.'
-                              : 'No matching log lines for this filter.',
-                          style: GoogleFonts.robotoMono(
-                            color: Colors.grey[600],
-                            fontSize: 12,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _search,
+            builder: (context, value, _) => FTextField(
+              control: FTextFieldControl.managed(
+                controller: _search,
+                onChange: (_) => setState(() {}),
+              ),
+              size: FTextFieldSizeVariant.sm,
+              hint: 'Search the log',
+              clearable: (_) => false,
+              prefixBuilder: (context, style, variants) => const Padding(
+                padding: EdgeInsets.only(left: 12),
+                child: Icon(
+                  FLucideIcons.search,
+                  size: 16,
+                  color: AppColors.muted,
+                ),
+              ),
+              suffixBuilder: (context, style, variants) => value.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : Tooltip(
+                      message: 'Clear search',
+                      child: InkWell(
+                        onTap: () {
+                          _search.clear();
+                          setState(() {});
+                        },
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        child: const SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: Icon(
+                            FLucideIcons.x,
+                            size: 16,
+                            color: AppColors.muted,
                           ),
-                          textAlign: TextAlign.center,
                         ),
-                      ],
+                      ),
                     ),
-                  )
-                : ListView.builder(
-                    controller: widget.scrollController,
-                    padding: const EdgeInsets.all(12),
-                    itemCount: filtered.length,
-                    itemBuilder: (ctx, i) {
-                      final line = filtered[i];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: SelectableText(
-                          line,
-                          style: GoogleFonts.robotoMono(
-                            color: _getLineColor(line),
-                            fontSize: 11,
-                            height: 1.4,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpace.md),
+        SizedBox(
+          height: 44,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
+            itemCount: LogLevelFilter.values.length,
+            separatorBuilder: (_, _) => const SizedBox(width: AppSpace.sm),
+            itemBuilder: (context, index) {
+              final filter = LogLevelFilter.values[index];
+              return _FilterChip(
+                label: filter == LogLevelFilter.all
+                    ? 'ALL'
+                    : filter.name.toUpperCase(),
+                selected: _selectedLevel == filter,
+                onPress: () => setState(() => _selectedLevel = filter),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: AppSpace.md),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.xl,
+              0,
+              AppSpace.xl,
+              AppSpace.xl,
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: visible.isEmpty
+                  ? EmptyState(
+                      icon: FLucideIcons.terminal,
+                      title: total == 0 ? 'No logs yet' : 'Nothing matches',
+                      body: total == 0
+                          ? 'Run a transfer and the events land here, newest '
+                                'last.'
+                          : 'No line matches this filter and search. Clear the '
+                                'search or pick ALL.',
+                      action: total == 0
+                          ? null
+                          : FButton(
+                              onPress: () => setState(() {
+                                _selectedLevel = LogLevelFilter.all;
+                                _search.clear();
+                              }),
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.sm,
+                              child: const Text('Show all'),
+                            ),
+                    )
+                  : Scrollbar(
+                      controller: widget.scrollController,
+                      child: ListView.separated(
+                        controller: widget.scrollController,
+                        padding: const EdgeInsets.all(AppSpace.md),
+                        itemCount: visible.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: 6),
+                        itemBuilder: (context, index) {
+                          final line = visible[index];
+                          return Text(
+                            line,
+                            style: AppText.logLine.copyWith(
+                              color: _lineColor(line),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+            ),
           ),
         ),
       ],
     );
   }
+}
 
-  Widget _buildLevelChip(String label, LogLevelFilter filter, {Color? color}) {
-    final isSelected = _selectedLevel == filter;
-    final activeColor = color ?? AppTheme.primary;
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    required this.selected,
+    required this.onPress,
+  });
 
+  final String label;
+  final bool selected;
+  final VoidCallback onPress;
+
+  @override
+  Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      selected: isSelected,
-      child: InkWell(
-        onTap: () => setState(() => _selectedLevel = filter),
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 40),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? activeColor.withValues(alpha: 0.2)
-                : AppTheme.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: isSelected ? activeColor : AppTheme.border,
+      selected: selected,
+      label: '$label filter',
+      excludeSemantics: true,
+      child: Material(
+        color: selected ? AppColors.accent : AppColors.bg,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: InkWell(
+          onTap: onPress,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              border: Border.all(
+                color: selected ? AppColors.accent : AppColors.border,
+              ),
             ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: GoogleFonts.inter(
-              fontSize: 11,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-              color: isSelected ? Colors.white : Colors.grey[400],
+            child: Text(
+              label,
+              style: AppText.label.copyWith(
+                letterSpacing: 0.6,
+                color: selected ? const Color(0xFFFFFFFF) : AppColors.muted,
+              ),
             ),
           ),
         ),

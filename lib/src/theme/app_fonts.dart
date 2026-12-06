@@ -9,20 +9,15 @@ import 'app_theme.dart';
 abstract final class AppFonts {
   static Future<void> preload() async {
     // Building the theme registers the text-theme families and weights.
-    AppTheme.darkTheme;
+    AppTheme.light;
 
-    for (final weight in [
-      FontWeight.w400,
-      FontWeight.w500,
-      FontWeight.w600,
-      FontWeight.w700,
-      FontWeight.w800,
-      FontWeight.w900,
-    ]) {
-      GoogleFonts.outfit(fontWeight: weight);
-      GoogleFonts.inter(fontWeight: weight);
-    }
-    GoogleFonts.robotoMono();
+    // Only the weights the type tokens ask for, and only faces that ship in
+    // assets/google_fonts. Asking for a weight that is not bundled throws.
+    GoogleFonts.outfit(fontWeight: FontWeight.w700);
+    GoogleFonts.inter(fontWeight: FontWeight.w400);
+    GoogleFonts.inter(fontWeight: FontWeight.w600);
+    GoogleFonts.inter(fontWeight: FontWeight.w700);
+    GoogleFonts.robotoMono(fontWeight: FontWeight.w400);
 
     await GoogleFonts.pendingFonts();
   }

@@ -1,32 +1,17 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
-import 'package:flutter_spinkit/flutter_spinkit.dart';
-import 'package:google_fonts/google_fonts.dart';
+
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/common/action_button.dart';
-import '../../widgets/common/error_card.dart';
-import '../../widgets/common/pulse_dot.dart';
+import '../../widgets/common/code_plate.dart';
+import '../../widgets/common/step_intro.dart';
+import '../../widgets/common/surfaces.dart';
 import '../../widgets/qr_dialog.dart';
 
+/// Step 1: choose what to send. Step 2: show the code and let the bytes land.
 class SendTab extends StatelessWidget {
-  final String? sendPath;
-  final FolderStats? folderStats;
-  final bool isSending;
-  final bool isImporting;
-  final String? sendTicket;
-  final String sendStatus;
-  final double sendProgress;
-  final String? sendError;
-  final VoidCallback onPickFile;
-  final VoidCallback onPickFolder;
-  final VoidCallback onClearSelection;
-  final VoidCallback onStartSharing;
-  final VoidCallback onStopSharing;
-  final void Function(String ticket) onCopyTicket;
-  final void Function(String ticket) onShareTicket;
-
   const SendTab({
     super.key,
     required this.sendPath,
@@ -46,375 +31,355 @@ class SendTab extends StatelessWidget {
     required this.onShareTicket,
   });
 
+  final String? sendPath;
+  final FolderStats? folderStats;
+  final bool isSending;
+  final bool isImporting;
+  final String? sendTicket;
+  final String sendStatus;
+  final double sendProgress;
+  final String? sendError;
+  final VoidCallback onPickFile;
+  final VoidCallback onPickFolder;
+  final VoidCallback onClearSelection;
+  final VoidCallback onStartSharing;
+  final VoidCallback onStopSharing;
+  final void Function(String ticket) onCopyTicket;
+  final void Function(String ticket) onShareTicket;
+
+  String? get _name {
+    final path = sendPath;
+    if (path == null) return null;
+    final trimmed = path.endsWith(Platform.pathSeparator)
+        ? path.substring(0, path.length - 1)
+        : path;
+    final segments = trimmed.split(Platform.pathSeparator);
+    return segments.isEmpty ? trimmed : segments.last;
+  }
+
+  String get _detail {
+    if (folderStats != null) {
+      final stats = folderStats!;
+      final files = stats.fileCount == 1 ? '1 file' : '${stats.fileCount} files';
+      return '$files · ${StorageService.formatBytes(stats.totalBytes)}';
+    }
+    try {
+      final length = File(sendPath!).lengthSync();
+      return StorageService.formatBytes(length);
+    } on FileSystemException {
+      return 'File';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (isSending) {
-      return SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: _buildActiveSendCard(context),
-      );
-    }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildSendDropZone(),
-          const SizedBox(height: 24),
-          if (sendPath != null) ...[
-            _buildFileDetailCard(),
-            const SizedBox(height: 28),
-            ActionButton(
-              onPressed: onStartSharing,
-              text: 'Generate Share Link',
-              icon: Icons.offline_bolt_rounded,
-            ),
-          ],
-          if (sendError != null) ...[
-            const SizedBox(height: 16),
-            ErrorCard(message: sendError!),
-          ],
-        ],
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.xl,
+        AppSpace.xxl,
+        AppSpace.xl,
+        AppSpace.huge,
       ),
+      children: [
+        StepIntro(
+          eyebrow: isSending ? 'Send · Step 2 of 2' : 'Send · Step 1 of 2',
+          headline: isSending
+              ? 'Show this code to the other phone.'
+              : 'Pick the file, then show the code.',
+          body: isSending
+              ? 'The transfer starts on its own once the other phone joins. '
+                    'Keep this screen open until it finishes.'
+              : 'Choose what to send and the app prints a short code the other '
+                    'phone scans. No account and no upload.',
+        ),
+        const SizedBox(height: AppSpace.xxl),
+        if (isSending) ..._active(context) else ..._chooser(context),
+      ],
     );
   }
 
-  Widget _buildSendDropZone() {
-    return Semantics(
-      button: true,
-      container: true,
-      label: 'Choose a file or folder to share',
-      child: InkWell(
-        onTap: onPickFile,
-        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        child: Container(
-          height: 200,
-          decoration: BoxDecoration(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-            border: Border.all(
-              color: sendPath != null ? AppTheme.primary : AppTheme.border,
-              width: 2,
-            ),
+  List<Widget> _chooser(BuildContext context) {
+    final hasSelection = sendPath != null;
+    return [
+      if (!hasSelection)
+        PaperCard(
+          semanticLabel: 'Choose a file or folder to share',
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.xl,
+            vertical: AppSpace.xxl,
           ),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppTheme.primary.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.cloud_upload_outlined,
-                  color: AppTheme.primaryLight,
-                  size: 40,
+              Center(
+                child: Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: AppColors.accentSoft,
+                    borderRadius: BorderRadius.circular(AppRadius.card),
+                  ),
+                  child: const Icon(
+                    FLucideIcons.upload,
+                    size: 24,
+                    color: AppColors.accent,
+                  ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpace.lg),
               Text(
-                'Select what you want to share',
-                style: GoogleFonts.outfit(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
+                'Nothing chosen yet',
+                textAlign: TextAlign.center,
+                style: AppText.bodyStrong.copyWith(fontSize: 16),
+              ),
+              const SizedBox(height: AppSpace.xs),
+              Text(
+                'Send one file, or a whole folder with everything inside it.',
+                textAlign: TextAlign.center,
+                style: AppText.small,
+              ),
+              const SizedBox(height: AppSpace.xl),
+              SizedBox(
+                height: 50,
+                child: FButton(
+                  onPress: isImporting ? null : onPickFile,
+                  child: const Text('Choose a file'),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppSpace.sm),
+              SizedBox(
+                height: 48,
+                child: FButton(
+                  onPress: isImporting ? null : onPickFolder,
+                  variant: FButtonVariant.outline,
+                  child: const Text('Pick a folder'),
+                ),
+              ),
+              if (isImporting) ...[
+                const SizedBox(height: AppSpace.md),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: FCircularProgress(),
+                    ),
+                    const SizedBox(width: AppSpace.sm),
+                    Text('Reading the folder…', style: AppText.small),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        )
+      else ...[
+        PaperCard(
+          padding: const EdgeInsets.all(AppSpace.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TextButton.icon(
-                    onPressed: onPickFile,
-                    icon: const Icon(Icons.insert_drive_file_rounded, size: 16),
-                    label: const Text('Pick File'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppTheme.primaryLight,
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Icon(
+                      folderStats != null
+                          ? FLucideIcons.folder
+                          : FLucideIcons.fileText,
+                      size: 20,
+                      color: AppColors.text,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  TextButton.icon(
-                    onPressed: onPickFolder,
-                    icon: const Icon(Icons.folder_open_rounded, size: 16),
-                    label: const Text('Pick Folder'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppTheme.primaryLight,
+                  const SizedBox(width: AppSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _name ?? 'File',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.bodyStrong,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(_detail, style: AppText.small),
+                      ],
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpace.lg),
+              Row(
+                children: [
+                  _QuietAction(
+                    icon: FLucideIcons.refreshCw,
+                    label: 'Change',
+                    onPress: onPickFile,
+                  ),
+                  const SizedBox(width: AppSpace.xs),
+                  _QuietAction(
+                    icon: FLucideIcons.x,
+                    label: 'Clear',
+                    onPress: onClearSelection,
                   ),
                 ],
               ),
             ],
           ),
         ),
+        const SizedBox(height: AppSpace.xl),
+        SizedBox(
+          height: 52,
+          child: FButton(
+            onPress: onStartSharing,
+            child: const Text('Show code'),
+          ),
+        ),
+      ],
+      if (sendError != null) ...[
+        const SizedBox(height: AppSpace.lg),
+        FAlert(
+          title: Text(sendError!),
+          subtitle: const Text('Check the selection and try again.'),
+          variant: FAlertVariant.destructive,
+          icon: const Icon(FLucideIcons.triangleAlert, size: 18),
+        ),
+      ],
+      const SizedBox(height: AppSpace.xxl),
+      const InfoNote(
+        icon: FLucideIcons.wifi,
+        text: 'Both phones on the same Wi-Fi finish fastest. Nothing is '
+            'uploaded to a server.',
       ),
-    );
+    ];
   }
 
-  Widget _buildFileDetailCard() {
-    final name = sendPath!.split(Platform.pathSeparator).last.isEmpty
-        ? sendPath!
-        : sendPath!.split(Platform.pathSeparator).last;
-    final isFolder = folderStats != null;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border),
+  List<Widget> _active(BuildContext context) {
+    final ticket = sendTicket;
+    final name = _name;
+    return [
+      ShareCodePlate(
+        ticket: ticket ?? 'Waiting for the share code…',
+        onCopy: () => onCopyTicket(ticket ?? ''),
+        onShare: () => onShareTicket(ticket ?? ''),
+        onQr: () => QrDialog.show(context, ticket: ticket ?? '', fileName: name),
       ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: isFolder
-                  ? AppTheme.primary.withValues(alpha: 0.1)
-                  : AppTheme.secondary.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              isFolder ? Icons.folder_rounded : Icons.insert_drive_file_rounded,
-              color: isFolder ? AppTheme.primaryLight : AppTheme.secondary,
-              size: 26,
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  style: GoogleFonts.inter(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                    fontSize: 15,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  sendPath!,
-                  style: GoogleFonts.robotoMono(
-                    fontSize: 11,
-                    color: Colors.grey[500],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (folderStats != null) ...[
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      '${folderStats!.fileCount} ${folderStats!.fileCount == 1 ? "file" : "files"} • ${StorageService.formatBytes(folderStats!.totalBytes)}',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.primaryAccent,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: onClearSelection,
-            tooltip: 'Clear selection',
-            icon: const Icon(Icons.close, color: Colors.grey, size: 18),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildActiveSendCard(BuildContext context) {
-    final fileName = sendPath?.split(Platform.pathSeparator).last ?? 'File';
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppTheme.border),
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.primary.withValues(alpha: 0.05),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'SHARING LIVE',
-                      style: GoogleFonts.outfit(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                        color: AppTheme.primaryLight,
-                        letterSpacing: 1.5,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      fileName,
-                      style: GoogleFonts.inter(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              if (isImporting)
-                const SpinKitRing(
-                  color: AppTheme.primary,
-                  size: 24,
-                  lineWidth: 2,
-                )
-              else
-                const PulseDot(color: AppTheme.emeraldAccentColor),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const Divider(color: AppTheme.border),
-          const SizedBox(height: 16),
-          Text(
-            sendStatus,
-            style: GoogleFonts.inter(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: Colors.grey[300],
-            ),
-          ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: LinearProgressIndicator(
-              value: sendProgress,
-              minHeight: 8,
-              backgroundColor: AppTheme.backgroundLight,
-              valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.primary),
-            ),
-          ),
-          if (sendTicket != null) ...[
-            const SizedBox(height: 24),
+      const SizedBox(height: AppSpace.lg),
+      PaperCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'SHARE TICKET',
-                  style: GoogleFonts.outfit(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.grey[500],
-                    letterSpacing: 1.5,
+                Expanded(
+                  child: Text(
+                    sendStatus.isEmpty ? 'Waiting for the other phone' : sendStatus,
+                    style: AppText.bodyStrong,
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: () => QrDialog.show(
-                    context,
-                    ticket: sendTicket!,
-                    fileName: fileName,
+                if (sendProgress > 0)
+                  Text(
+                    '${(sendProgress * 100).clamp(0, 100).round()}%',
+                    style: AppText.numeric.copyWith(color: AppColors.muted),
                   ),
-                  icon: const Icon(Icons.qr_code_2_rounded, size: 16),
-                  label: const Text('Show QR Code'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.secondaryLight,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                ),
               ],
             ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: AppTheme.background,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppTheme.border),
-              ),
-              child: Row(
+            const SizedBox(height: AppSpace.md),
+            FDeterminateProgress(
+              value: sendProgress.clamp(0, 1),
+              semanticsLabel: 'Transfer progress',
+            ),
+            if (name != null) ...[
+              const SizedBox(height: AppSpace.md),
+              Row(
                 children: [
+                  const Icon(
+                    FLucideIcons.fileText,
+                    size: 14,
+                    color: AppColors.muted,
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      sendTicket!,
-                      style: GoogleFonts.robotoMono(
-                        fontSize: 12,
-                        color: AppTheme.secondary,
-                      ),
-                      maxLines: 2,
+                      '$name · $_detail',
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: AppText.small,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    onPressed: () => onCopyTicket(sendTicket!),
-                    icon: const Icon(
-                      Icons.content_copy_rounded,
-                      color: Colors.grey,
-                      size: 20,
-                    ),
-                    tooltip: 'Copy Ticket',
-                  ),
-                  IconButton(
-                    onPressed: () => onShareTicket(sendTicket!),
-                    icon: const Icon(
-                      Icons.share_outlined,
-                      color: Colors.grey,
-                      size: 20,
-                    ),
-                    tooltip: 'Share',
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Recipient can download using this ticket or by scanning the QR code.',
-              style: GoogleFonts.inter(fontSize: 11, color: Colors.grey[600]),
-            ),
+            ],
           ],
-          const SizedBox(height: 28),
-          OutlinedButton.icon(
-            onPressed: onStopSharing,
-            icon: const Icon(Icons.stop_rounded, size: 18),
-            label: const Text('Stop Sharing'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppTheme.errorColor,
-              side: BorderSide(
-                color: AppTheme.errorColor.withValues(alpha: 0.4),
-              ),
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
+        ),
+      ),
+      const SizedBox(height: AppSpace.lg),
+      SizedBox(
+        height: 48,
+        child: FButton(
+          onPress: onStopSharing,
+          variant: FButtonVariant.outline,
+          child: const Text('Stop sharing'),
+        ),
+      ),
+      const SizedBox(height: AppSpace.xxl),
+      const InfoNote(
+        icon: FLucideIcons.lock,
+        text: 'The code works only while this screen is open. Closing it ends '
+            'the share.',
+      ),
+    ];
+  }
+}
+
+class _QuietAction extends StatelessWidget {
+  const _QuietAction({
+    required this.icon,
+    required this.label,
+    required this.onPress,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPress;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: const Color(0x00000000),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: InkWell(
+          onTap: onPress,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+            alignment: Alignment.center,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 15, color: AppColors.accent),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: AppText.label.copyWith(color: AppColors.accent),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

@@ -1,8 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sendme/src/theme/app_theme.dart';
+import 'package:sendme/src/theme/forui_theme.dart';
 import 'package:sendme/src/views/tabs/logs_tab.dart';
+
+import 'support/test_fonts.dart';
 
 List<String> _logs(int count) => List.generate(
   count,
@@ -26,7 +28,8 @@ Future<ScrollController> _pumpLogs(
 
   await tester.pumpWidget(
     MaterialApp(
-      theme: AppTheme.darkTheme,
+      theme: AppTheme.light,
+      builder: (context, child) => AppShell(child: child ?? const SizedBox()),
       home: Scaffold(
         body: LogsTab(
           logs: logs,
@@ -37,18 +40,19 @@ Future<ScrollController> _pumpLogs(
       ),
     ),
   );
-  await tester.runAsync(GoogleFonts.pendingFonts);
   await tester.pump();
   return scroll;
 }
 
 void main() {
+  setUpAll(loadBundledFonts);
+
   for (final width in [320.0, 360.0, 412.0]) {
     testWidgets('log header fits a ${width.toInt()} px phone', (tester) async {
       await _pumpLogs(tester, _logs(251), width);
 
       expect(tester.takeException(), isNull);
-      expect(find.text('Rust Debug Logs'), findsOneWidget);
+      expect(find.text('LOGS'), findsOneWidget);
       expect(find.text('251 of 251 lines'), findsOneWidget);
       expect(find.byTooltip('Copy logs'), findsOneWidget);
       expect(find.byTooltip('Clear logs'), findsOneWidget);
@@ -79,7 +83,7 @@ void main() {
     ];
     await _pumpLogs(tester, logs, 360);
 
-    await tester.enterText(find.byType(TextField), 'exporting');
+    await tester.enterText(find.byType(EditableText).first, 'exporting');
     await tester.pump();
 
     expect(find.text('1 of 2 lines'), findsOneWidget);
@@ -101,7 +105,7 @@ void main() {
     await _pumpLogs(tester, _logs(12), 360);
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Rust Debug Logs'), findsOneWidget);
+    expect(find.text('LOGS'), findsOneWidget);
   });
 
   testWidgets('an empty log buffer shows guidance, not a blank panel', (
@@ -110,6 +114,22 @@ void main() {
     await _pumpLogs(tester, const [], 360);
 
     expect(find.textContaining('No logs yet'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a filter with no matches offers a way back', (tester) async {
+    await _pumpLogs(tester, _logs(4), 360);
+
+    await tester.tap(find.text('ERROR'));
+    await tester.pump();
+
+    expect(find.textContaining('Nothing matches'), findsOneWidget);
+    await tester.tap(find.text('Show all'));
+    await tester.pump();
+    // Let the button's double-tap window expire before the test ends.
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('4 of 4 lines'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

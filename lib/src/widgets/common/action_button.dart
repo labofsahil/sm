@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../theme/app_theme.dart';
 
 class ActionButton extends StatelessWidget {
@@ -28,14 +28,14 @@ class ActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors =
-        gradientColors ?? const [AppTheme.primaryDark, AppTheme.primary];
+        gradientColors ?? const [AppColors.accentStrong, AppColors.accent];
     final bool isEnabled = onPressed != null && !isLoading;
 
     return Container(
       height: height,
       decoration: BoxDecoration(
         gradient: isEnabled ? LinearGradient(colors: colors) : null,
-        color: isEnabled ? null : const Color(0xFF1E1E26),
+        color: isEnabled ? null : AppColors.surfaceAlt,
         borderRadius: BorderRadius.circular(borderRadius),
         boxShadow: isEnabled
             ? [
@@ -67,7 +67,7 @@ class ActionButton extends StatelessWidget {
                   if (icon != null) ...[
                     Icon(
                       icon,
-                      color: isEnabled ? Colors.white : Colors.grey[600],
+                      color: isEnabled ? Colors.white : AppColors.faint,
                       size: 20,
                     ),
                     const SizedBox(width: 10),
@@ -80,7 +80,7 @@ class ActionButton extends StatelessWidget {
                       style: GoogleFonts.inter(
                         fontWeight: FontWeight.bold,
                         fontSize: fontSize,
-                        color: isEnabled ? Colors.white : Colors.grey[600],
+                        color: isEnabled ? Colors.white : AppColors.faint,
                       ),
                     ),
                   ),

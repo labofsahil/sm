@@ -1,9 +1,11 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sendme/main.dart';
 import 'package:sendme/src/theme/app_theme.dart';
+import 'package:sendme/src/theme/forui_theme.dart';
 import 'package:sendme/src/views/dashboard_page.dart';
+
+import 'support/test_fonts.dart';
 
 /// Pumps the real dashboard shell. The Rust bridge and path_provider are not
 /// registered under `flutter test`; both failures are absorbed by the
@@ -15,9 +17,12 @@ Future<void> _pumpDashboard(WidgetTester tester) async {
   addTearDown(tester.view.resetDevicePixelRatio);
 
   await tester.pumpWidget(
-    MaterialApp(theme: AppTheme.darkTheme, home: const DashboardPage()),
+    MaterialApp(
+      theme: AppTheme.light,
+      builder: (context, child) => AppShell(child: child ?? const SizedBox()),
+      home: const DashboardPage(),
+    ),
   );
-  await tester.runAsync(GoogleFonts.pendingFonts);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
 }
@@ -29,12 +34,15 @@ Future<void> _dispose(WidgetTester tester) async {
 }
 
 void main() {
+  setUpAll(loadBundledFonts);
+
   testWidgets('the shell renders on a 360 px phone', (tester) async {
     await _pumpDashboard(tester);
 
     expect(tester.takeException(), isNull);
-    expect(find.text('SENDME'), findsOneWidget);
-    expect(find.text('Select what you want to share'), findsOneWidget);
+    expect(find.text('Sendme'), findsOneWidget);
+    expect(find.text('Idle'), findsOneWidget);
+    expect(find.text('Pick the file, then show the code.'), findsOneWidget);
 
     await _dispose(tester);
   });
@@ -42,17 +50,22 @@ void main() {
   testWidgets('every section can be opened from the tab bar', (tester) async {
     await _pumpDashboard(tester);
 
-    for (final label in ['Receive', 'Logs', 'Share']) {
-      await tester.tap(find.text(label));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      // New sections request typefaces that have not been loaded yet.
-      await tester.runAsync(GoogleFonts.pendingFonts);
-      await tester.pump();
-    }
+    await tester.tap(find.text('Receive'));
+    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(find.text('Paste the code the other phone shows.'), findsOneWidget);
+
+    await tester.tap(find.text('Logs'));
+    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(find.text('LOGS'), findsOneWidget);
+
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+    await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Select what you want to share'), findsOneWidget);
+    expect(find.text('Pick the file, then show the code.'), findsOneWidget);
 
     await _dispose(tester);
   });
@@ -64,12 +77,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(const SendmeApp());
-    await tester.runAsync(GoogleFonts.pendingFonts);
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('SENDME'), findsOneWidget);
-    expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Sendme'), findsOneWidget);
+    expect(find.text('Send'), findsOneWidget);
 
     await _dispose(tester);
   });

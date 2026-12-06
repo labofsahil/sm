@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_theme.dart';
 
@@ -49,20 +49,20 @@ class DashboardTabBar extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(24, 4, 24, 16),
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        border: Border.all(color: AppTheme.border),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: Border.all(color: AppColors.border),
       ),
       child: TabBar(
         controller: controller,
-        dividerColor: Colors.transparent,
+        dividerColor: const Color(0x00000000),
         indicatorSize: TabBarIndicatorSize.tab,
         indicator: BoxDecoration(
-          gradient: AppTheme.primaryGradient,
+          color: AppColors.accent,
           borderRadius: BorderRadius.circular(12),
         ),
-        labelColor: Colors.white,
-        unselectedLabelColor: AppTheme.textMuted,
+        labelColor: const Color(0xFFFFFFFF),
+        unselectedLabelColor: AppColors.muted,
         labelPadding: const EdgeInsets.symmetric(horizontal: 4),
         labelStyle: GoogleFonts.inter(
           fontSize: 12,

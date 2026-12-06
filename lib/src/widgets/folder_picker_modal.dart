@@ -1,10 +1,12 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 
+/// A light, tokenised folder browser used wherever the app needs a directory.
 class FolderPickerModal extends StatefulWidget {
   final String? initialPath;
 
@@ -14,7 +16,7 @@ class FolderPickerModal extends StatefulWidget {
     return showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: const Color(0x00000000),
       builder: (context) => FolderPickerModal(initialPath: initialPath),
     );
   }
@@ -193,6 +195,11 @@ class _FolderPickerModalState extends State<FolderPickerModal>
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  bool get _canConfirm =>
+      !_isLoading &&
+      _errorMessage == null &&
+      _currentDir.parent.path != _currentDir.path;
+
   @override
   Widget build(BuildContext context) {
     final folderName =
@@ -201,173 +208,146 @@ class _FolderPickerModalState extends State<FolderPickerModal>
         : _currentDir.path.split(Platform.pathSeparator).last;
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.85,
+      height: MediaQuery.of(context).size.height * 0.86,
       decoration: const BoxDecoration(
-        color: AppTheme.surfaceDark,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        border: Border(
-          top: BorderSide(color: AppTheme.borderSubtle, width: 1.5),
-        ),
+        color: AppColors.bg,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: AppColors.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Drag handle
           Center(
             child: Container(
-              margin: const EdgeInsets.only(top: 12, bottom: 8),
+              margin: const EdgeInsets.only(top: 10, bottom: 6),
               width: 44,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.grey[700],
+                color: AppColors.borderStrong,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
-
-          // Header
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.xl,
+              AppSpace.sm,
+              AppSpace.sm,
+              AppSpace.sm,
+            ),
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(8),
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    color: AppTheme.primary.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
+                    color: AppColors.accentSoft,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
                   ),
                   child: const Icon(
                     Icons.folder_open_rounded,
-                    color: AppTheme.primaryLight,
-                    size: 22,
+                    color: AppColors.accent,
+                    size: 21,
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: AppSpace.md),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Select Folder to Share',
-                        style: GoogleFonts.outfit(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
+                        'Choose a folder',
+                        style: AppText.title.copyWith(fontSize: 18),
                       ),
                       Text(
-                        'Navigate and pick any directory',
-                        style: GoogleFonts.inter(
-                          fontSize: 12,
-                          color: Colors.grey[400],
-                        ),
+                        'Pick any directory on this phone',
+                        style: AppText.small.copyWith(fontSize: 12),
                       ),
                     ],
                   ),
                 ),
                 IconButton(
                   onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded, color: Colors.grey),
+                  tooltip: 'Close folder picker',
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    color: AppColors.muted,
+                    size: 20,
+                  ),
                 ),
               ],
             ),
           ),
-
-          // Permission warning if applicable
           if (!_hasPermission && Platform.isAndroid)
             Container(
-              margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-              padding: const EdgeInsets.all(12),
+              margin: const EdgeInsets.symmetric(
+                horizontal: AppSpace.xl,
+                vertical: AppSpace.xs,
+              ),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpace.md,
+                AppSpace.sm,
+                AppSpace.sm,
+                AppSpace.sm,
+              ),
               decoration: BoxDecoration(
-                color: AppTheme.warningColor.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
+                color: AppColors.warningSoft,
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 border: Border.all(
-                  color: AppTheme.warningColor.withValues(alpha: 0.3),
+                  color: AppColors.warning.withValues(alpha: 0.35),
                 ),
               ),
               child: Row(
                 children: [
                   const Icon(
                     Icons.warning_amber_rounded,
-                    color: AppTheme.warningColor,
-                    size: 20,
+                    color: AppColors.warning,
+                    size: 18,
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: AppSpace.sm),
                   Expanded(
                     child: Text(
-                      'All Files Access required to browse all storage.',
-                      style: GoogleFonts.inter(
-                        color: Colors.white,
-                        fontSize: 12,
-                      ),
+                      'All Files Access is needed to browse every folder.',
+                      style: AppText.small.copyWith(color: AppColors.warning),
                     ),
                   ),
                   TextButton(
                     onPressed: _requestPermission,
                     style: TextButton.styleFrom(
-                      foregroundColor: AppTheme.warningColor,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
+                      foregroundColor: AppColors.warning,
+                      minimumSize: const Size(44, 44),
                     ),
-                    child: const Text(
-                      'Grant',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
+                    child: const Text('Grant'),
                   ),
                 ],
               ),
             ),
-
-          // Shortcut chips
           SizedBox(
-            height: 42,
+            height: 46,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
               itemCount: _shortcuts.length,
-              separatorBuilder: (context, index) => const SizedBox(width: 8),
+              separatorBuilder: (_, _) => const SizedBox(width: AppSpace.sm),
               itemBuilder: (context, index) {
                 final shortcut = _shortcuts[index];
                 final isSelected = _currentDir.path == shortcut['path'];
-                return ActionChip(
-                  label: Text(shortcut['label']!),
-                  avatar: Icon(
-                    isSelected ? Icons.folder_rounded : Icons.folder_outlined,
-                    size: 16,
-                    color: isSelected ? Colors.white : AppTheme.primaryLight,
-                  ),
-                  backgroundColor: isSelected
-                      ? AppTheme.primary
-                      : AppTheme.borderSubtle,
-                  labelStyle: GoogleFonts.inter(
-                    fontSize: 12,
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                    color: isSelected ? Colors.white : Colors.grey[300],
-                  ),
-                  side: BorderSide(
-                    color: isSelected ? AppTheme.primaryLight : AppTheme.border,
-                  ),
-                  onPressed: () {
-                    final target = Directory(shortcut['path']!);
-                    _navigateTo(target);
-                  },
+                return _ShortcutChip(
+                  label: shortcut['label']!,
+                  selected: isSelected,
+                  onPress: () => _navigateTo(Directory(shortcut['path']!)),
                 );
               },
             ),
           ),
-
-          const SizedBox(height: 8),
-
-          // Path & navigation bar
+          const SizedBox(height: AppSpace.sm),
           Container(
-            margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            margin: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.xs),
             decoration: BoxDecoration(
-              color: AppTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(color: AppColors.border),
             ),
             child: Row(
               children: [
@@ -375,20 +355,18 @@ class _FolderPickerModalState extends State<FolderPickerModal>
                   onPressed: _currentDir.parent.path != _currentDir.path
                       ? _navigateUp
                       : null,
-                  icon: const Icon(Icons.arrow_upward_rounded, size: 20),
-                  color: AppTheme.primaryLight,
-                  disabledColor: Colors.grey[700],
                   tooltip: 'Go to parent folder',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
+                  icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                  color: AppColors.accent,
+                  disabledColor: AppColors.faint,
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: AppSpace.xs),
                 Expanded(
                   child: Text(
                     _currentDir.path,
-                    style: GoogleFonts.robotoMono(
+                    style: AppText.numeric.copyWith(
                       fontSize: 12,
-                      color: Colors.grey[300],
+                      color: AppColors.muted,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -397,42 +375,45 @@ class _FolderPickerModalState extends State<FolderPickerModal>
               ],
             ),
           ),
-
-          // Directory file list
           Expanded(
             child: _isLoading
                 ? const Center(
-                    child: CircularProgressIndicator(color: AppTheme.primary),
+                    child: SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: AppColors.accent,
+                      ),
+                    ),
                   )
                 : _errorMessage != null
                 ? Center(
                     child: Padding(
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(AppSpace.xxl),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Icon(
                             Icons.folder_off_rounded,
-                            color: AppTheme.errorColor,
-                            size: 40,
+                            color: AppColors.danger,
+                            size: 34,
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: AppSpace.md),
                           Text(
                             _errorMessage!,
                             textAlign: TextAlign.center,
-                            style: GoogleFonts.inter(
-                              color: Colors.grey[400],
-                              fontSize: 13,
-                            ),
+                            style: AppText.small,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AppSpace.lg),
                           ElevatedButton.icon(
                             onPressed: _requestPermission,
                             icon: const Icon(Icons.security_rounded, size: 16),
-                            label: const Text('Check Permissions'),
+                            label: const Text('Check permissions'),
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primary,
-                              foregroundColor: Colors.white,
+                              backgroundColor: AppColors.accent,
+                              foregroundColor: const Color(0xFFFFFFFF),
+                              minimumSize: const Size(44, 46),
                             ),
                           ),
                         ],
@@ -444,26 +425,22 @@ class _FolderPickerModalState extends State<FolderPickerModal>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.folder_open_rounded,
-                          color: Colors.grey[700],
-                          size: 48,
+                          color: AppColors.faint,
+                          size: 40,
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'This folder is empty',
-                          style: GoogleFonts.inter(
-                            color: Colors.grey[500],
-                            fontSize: 14,
-                          ),
-                        ),
+                        const SizedBox(height: AppSpace.md),
+                        Text('This folder is empty', style: AppText.small),
                       ],
                     ),
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 8,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.xl,
+                      AppSpace.sm,
+                      AppSpace.xl,
+                      AppSpace.sm,
                     ),
                     itemCount: _entries.length,
                     itemBuilder: (context, index) {
@@ -472,144 +449,204 @@ class _FolderPickerModalState extends State<FolderPickerModal>
                       final name = entity.path
                           .split(Platform.pathSeparator)
                           .last;
-
-                      return InkWell(
-                        onTap: isDir ? () => _navigateTo(entity) : null,
-                        borderRadius: BorderRadius.circular(10),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          margin: const EdgeInsets.symmetric(vertical: 2),
-                          decoration: BoxDecoration(
-                            color: isDir
-                                ? AppTheme.borderSubtle.withValues(alpha: 0.4)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                isDir
-                                    ? Icons.folder_rounded
-                                    : Icons.insert_drive_file_outlined,
-                                color: isDir
-                                    ? AppTheme.primaryLight
-                                    : Colors.grey[500],
-                                size: 22,
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Text(
-                                  name,
-                                  style: GoogleFonts.inter(
-                                    fontSize: 14,
-                                    fontWeight: isDir
-                                        ? FontWeight.w600
-                                        : FontWeight.normal,
-                                    color: isDir
-                                        ? Colors.white
-                                        : Colors.grey[400],
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (isDir)
-                                const Icon(
-                                  Icons.chevron_right_rounded,
-                                  color: Colors.grey,
-                                  size: 20,
-                                )
-                              else
-                                FutureBuilder<FileStat>(
-                                  future: entity.stat(),
-                                  builder: (context, snapshot) {
-                                    if (snapshot.hasData) {
-                                      return Text(
-                                        _formatFileSize(snapshot.data!.size),
-                                        style: GoogleFonts.inter(
-                                          fontSize: 11,
-                                          color: Colors.grey[600],
-                                        ),
-                                      );
-                                    }
+                      return _EntryRow(
+                        name: name,
+                        isDir: isDir,
+                        onPress: isDir ? () => _navigateTo(entity) : null,
+                        trailing: isDir
+                            ? const Icon(
+                                Icons.chevron_right_rounded,
+                                color: AppColors.faint,
+                                size: 18,
+                              )
+                            : FutureBuilder<FileStat>(
+                                future: entity.stat(),
+                                builder: (context, snapshot) {
+                                  if (!snapshot.hasData) {
                                     return const SizedBox.shrink();
-                                  },
-                                ),
-                            ],
-                          ),
-                        ),
+                                  }
+                                  return Text(
+                                    _formatFileSize(snapshot.data!.size),
+                                    style: AppText.numeric.copyWith(
+                                      fontSize: 11,
+                                      color: AppColors.muted,
+                                    ),
+                                  );
+                                },
+                              ),
                       );
                     },
                   ),
           ),
-
-          // Bottom Action Bar
           Container(
-            padding: const EdgeInsets.all(20),
-            decoration: const BoxDecoration(
-              color: AppTheme.surface,
-              border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.xl,
+              AppSpace.lg,
+              AppSpace.xl,
+              AppSpace.xl,
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'SELECTED FOLDER',
-                        style: GoogleFonts.outfit(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.primaryLight,
-                          letterSpacing: 1.2,
+            decoration: const BoxDecoration(
+              color: AppColors.bg,
+              border: Border(top: BorderSide(color: AppColors.border)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('CHOOSING', style: AppText.eyebrow),
+                        const SizedBox(height: 2),
+                        Text(
+                          folderName,
+                          style: AppText.bodyStrong,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        folderName,
-                        style: GoogleFonts.inter(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 16),
-                ElevatedButton.icon(
-                  onPressed:
-                      _isLoading ||
-                          _errorMessage != null ||
-                          _currentDir.parent.path == _currentDir.path
-                      ? null
-                      : () => Navigator.pop(context, _currentDir.path),
-                  icon: const Icon(Icons.check_rounded, size: 18),
-                  label: const Text('Select Folder'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: Colors.grey[800],
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 14,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: AppSpace.lg),
+                  ElevatedButton.icon(
+                    onPressed: _canConfirm
+                        ? () => Navigator.pop(context, _currentDir.path)
+                        : null,
+                    icon: const Icon(Icons.check_rounded, size: 18),
+                    label: const Text('Use folder'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: const Color(0xFFFFFFFF),
+                      disabledBackgroundColor: AppColors.surfaceAlt,
+                      disabledForegroundColor: AppColors.faint,
+                      minimumSize: const Size(44, 48),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpace.xl,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ShortcutChip extends StatelessWidget {
+  const _ShortcutChip({
+    required this.label,
+    required this.selected,
+    required this.onPress,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onPress;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label shortcut',
+      excludeSemantics: true,
+      child: Material(
+        color: selected ? AppColors.accent : AppColors.bg,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: InkWell(
+          onTap: onPress,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              border: Border.all(
+                color: selected ? AppColors.accent : AppColors.border,
+              ),
+            ),
+            child: Text(
+              label,
+              style: AppText.label.copyWith(
+                color: selected ? const Color(0xFFFFFFFF) : AppColors.muted,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EntryRow extends StatelessWidget {
+  const _EntryRow({
+    required this.name,
+    required this.isDir,
+    required this.onPress,
+    this.trailing,
+  });
+
+  final String name;
+  final bool isDir;
+  final VoidCallback? onPress;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0x00000000),
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: InkWell(
+        onTap: onPress,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.sm,
+            vertical: AppSpace.sm,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isDir
+                    ? Icons.folder_rounded
+                    : Icons.insert_drive_file_outlined,
+                color: isDir ? AppColors.accent : AppColors.faint,
+                size: 20,
+              ),
+              const SizedBox(width: AppSpace.md),
+              Expanded(
+                child: Text(
+                  name,
+                  style: isDir
+                      ? AppText.bodyStrong.copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        )
+                      : AppText.body.copyWith(
+                          fontSize: 14,
+                          color: AppColors.muted,
+                        ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (trailing != null) ...[
+                const SizedBox(width: AppSpace.sm),
+                trailing!,
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

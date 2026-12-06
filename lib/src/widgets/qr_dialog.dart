@@ -1,227 +1,165 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/widgets.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
-import '../theme/app_theme.dart';
 
+import '../theme/app_theme.dart';
+import '../theme/forui_theme.dart';
+import 'common/surfaces.dart';
+
+/// The scan-or-copy dialog for the share code.
 class QrDialog extends StatelessWidget {
+  const QrDialog({
+    super.key,
+    required this.ticket,
+    this.fileName,
+    this.onDismiss,
+  });
+
   final String ticket;
   final String? fileName;
-
-  const QrDialog({super.key, required this.ticket, this.fileName});
+  final VoidCallback? onDismiss;
 
   static Future<void> show(
     BuildContext context, {
     required String ticket,
     String? fileName,
   }) {
-    return showDialog<void>(
+    return showFDialog<void>(
       context: context,
-      builder: (context) => QrDialog(ticket: ticket, fileName: fileName),
-    );
-  }
-
-  void _copyToClipboard(BuildContext context) {
-    Clipboard.setData(ClipboardData(text: ticket));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            Icon(
-              Icons.check_circle_rounded,
-              color: AppTheme.emeraldAccentColor,
-            ),
-            SizedBox(width: 8),
-            Text('Ticket copied to clipboard'),
-          ],
+      builder: (context, style, animation) => FDialog(
+        animation: animation,
+        builder: (context, style) => QrDialog(
+          ticket: ticket,
+          fileName: fileName,
+          onDismiss: () => Navigator.of(context).pop(),
         ),
       ),
     );
   }
 
-  void _shareTicket() {
+  void _copy(BuildContext context) {
+    Clipboard.setData(ClipboardData(text: ticket));
+    AppToast.confirm(context, 'Share code copied');
+  }
+
+  void _share() {
     SharePlus.instance.share(
-      ShareParams(text: ticket, subject: 'Sendme P2P Ticket'),
+      ShareParams(text: ticket, subject: 'Sendme share code'),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: AppTheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: AppTheme.border),
-      ),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Header
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primary.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(
-                        Icons.qr_code_2_rounded,
-                        color: AppTheme.primaryLight,
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Share QR Ticket',
-                          style: GoogleFonts.outfit(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                        if (fileName != null && fileName!.isNotEmpty)
-                          Text(
-                            fileName!,
-                            style: GoogleFonts.inter(
-                              fontSize: 12,
-                              color: Colors.grey[400],
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded, color: Colors.grey),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-
-            // QR Code Container
-            Center(
-              child: Container(
-                padding: const EdgeInsets.all(16),
+    return Padding(
+      padding: const EdgeInsets.all(AppSpace.xxl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.primary.withValues(alpha: 0.2),
-                      blurRadius: 24,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
+                  color: AppColors.accentSoft,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
                 ),
-                child: QrImageView(
-                  data: ticket,
-                  version: QrVersions.auto,
-                  size: 210,
-                  eyeStyle: const QrEyeStyle(
-                    eyeShape: QrEyeShape.square,
-                    color: Color(0xFF0F0F12),
-                  ),
-                  dataModuleStyle: const QrDataModuleStyle(
-                    dataModuleShape: QrDataModuleShape.square,
-                    color: Color(0xFF0F0F12),
-                  ),
+                child: const Icon(
+                  FLucideIcons.qrCode,
+                  size: 18,
+                  color: AppColors.accent,
                 ),
               ),
-            ),
-            const SizedBox(height: 20),
-
-            // Ticket display snippet
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppTheme.backgroundDark,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.border),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      ticket,
-                      style: GoogleFonts.robotoMono(
-                        fontSize: 11,
-                        color: AppTheme.secondaryLight,
-                      ),
+              const SizedBox(width: AppSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Scan to connect', style: AppText.title),
+                    const SizedBox(height: 2),
+                    Text(
+                      fileName?.isNotEmpty == true
+                          ? 'Pick file · $fileName'
+                          : 'Pick file · the other phone scans this',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      style: AppText.small,
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => _copyToClipboard(context),
-                    icon: const Icon(
-                      Icons.content_copy_rounded,
-                      color: Colors.grey,
-                      size: 18,
-                    ),
-                    tooltip: 'Copy Ticket',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                  ),
-                ],
+                  ],
+                ),
+              ),
+              if (onDismiss != null)
+                QuietIconAction(
+                  icon: FLucideIcons.x,
+                  label: 'Close',
+                  onPress: onDismiss!,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpace.xl),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.all(AppSpace.lg),
+              decoration: BoxDecoration(
+                color: AppColors.bg,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: QrImageView(
+                data: ticket,
+                version: QrVersions.auto,
+                size: 196,
+                eyeStyle: const QrEyeStyle(
+                  eyeShape: QrEyeShape.square,
+                  color: AppColors.plate,
+                ),
+                dataModuleStyle: const QrDataModuleStyle(
+                  dataModuleShape: QrDataModuleShape.square,
+                  color: AppColors.plate,
+                ),
               ),
             ),
-            const SizedBox(height: 20),
-
-            // Action Buttons
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _copyToClipboard(context),
-                    icon: const Icon(Icons.copy_rounded, size: 16),
-                    label: const Text('Copy'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: AppTheme.border),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: _shareTicket,
-                    icon: const Icon(Icons.share_rounded, size: 16),
-                    label: const Text('Share'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+          ),
+          const SizedBox(height: AppSpace.lg),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: AppSpace.md,
             ),
-          ],
-        ),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Text(
+              ticket,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.numeric.copyWith(fontSize: 11, height: 1.5),
+            ),
+          ),
+          const SizedBox(height: AppSpace.lg),
+          Row(
+            children: [
+              Expanded(
+                child: FButton(
+                  onPress: () => _copy(context),
+                  variant: FButtonVariant.outline,
+                  child: const Text('Copy code'),
+                ),
+              ),
+              const SizedBox(width: AppSpace.sm),
+              Expanded(
+                child: FButton(onPress: _share, child: const Text('Share')),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
