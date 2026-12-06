@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -61,12 +62,7 @@ class ReceiveTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _buildTextField(
-            controller: ticketController,
-            label: 'Enter Share Ticket',
-            hint: 'Paste the ticket string here...',
-            icon: Icons.vpn_key_rounded,
-          ),
+          _buildTicketField(),
           const SizedBox(height: 18),
           _buildFolderField(),
           const SizedBox(height: 28),
@@ -234,32 +230,92 @@ class ReceiveTab extends StatelessWidget {
     );
   }
 
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String label,
-    required String hint,
-    required IconData icon,
-  }) {
+  Widget _buildTicketField() {
     return Container(
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         border: Border.all(color: AppTheme.border),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: TextField(
-        controller: controller,
-        style: GoogleFonts.inter(color: Colors.white, fontSize: 14),
-        decoration: InputDecoration(
-          icon: Icon(icon, color: AppTheme.primaryLight, size: 20),
-          border: InputBorder.none,
-          labelText: label,
-          labelStyle: GoogleFonts.inter(color: Colors.grey[500], fontSize: 13),
-          hintText: hint,
-          hintStyle: GoogleFonts.inter(color: Colors.grey[700], fontSize: 13),
-        ),
+      padding: const EdgeInsets.only(left: 16, right: 4),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.vpn_key_rounded,
+            color: AppTheme.primaryLight,
+            size: 20,
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: TextField(
+              controller: ticketController,
+              style: GoogleFonts.inter(color: Colors.white, fontSize: 14),
+              keyboardAppearance: Brightness.dark,
+              textInputAction: TextInputAction.go,
+              autocorrect: false,
+              enableSuggestions: false,
+              onSubmitted: (_) => onStartDownloading(),
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                labelText: 'Enter Share Ticket',
+                labelStyle: GoogleFonts.inter(
+                  color: Colors.grey[500],
+                  fontSize: 13,
+                ),
+                hintText: 'Paste the ticket string here...',
+                hintStyle: GoogleFonts.inter(
+                  color: AppTheme.textFaint,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ),
+          // Tickets are long enough that nobody types them: paste is the
+          // primary input on a phone.
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: ticketController,
+            builder: (context, value, _) {
+              if (value.text.isEmpty) {
+                return IconButton(
+                  onPressed: () => _pasteTicket(context),
+                  tooltip: 'Paste ticket',
+                  icon: const Icon(
+                    Icons.content_paste_rounded,
+                    size: 20,
+                    color: AppTheme.textSecondary,
+                  ),
+                );
+              }
+              return IconButton(
+                onPressed: ticketController.clear,
+                tooltip: 'Clear ticket',
+                icon: const Icon(
+                  Icons.close_rounded,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
+  }
+
+  Future<void> _pasteTicket(BuildContext context) async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (!context.mounted) return;
+    if (text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Nothing to paste. Copy the ticket first.'),
+        ),
+      );
+      return;
+    }
+    ticketController.text = text;
+    HapticFeedback.selectionClick();
   }
 
   Widget _buildFolderField() {

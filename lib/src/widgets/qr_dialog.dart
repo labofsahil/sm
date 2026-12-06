@@ -9,11 +9,7 @@ class QrDialog extends StatelessWidget {
   final String ticket;
   final String? fileName;
 
-  const QrDialog({
-    super.key,
-    required this.ticket,
-    this.fileName,
-  });
+  const QrDialog({super.key, required this.ticket, this.fileName});
 
   static Future<void> show(
     BuildContext context, {
@@ -32,7 +28,10 @@ class QrDialog extends StatelessWidget {
       const SnackBar(
         content: Row(
           children: [
-            Icon(Icons.check_circle_rounded, color: AppTheme.emeraldAccentColor),
+            Icon(
+              Icons.check_circle_rounded,
+              color: AppTheme.emeraldAccentColor,
+            ),
             SizedBox(width: 8),
             Text('Ticket copied to clipboard'),
           ],
@@ -171,7 +170,11 @@ class QrDialog extends StatelessWidget {
                   ),
                   IconButton(
                     onPressed: () => _copyToClipboard(context),
-                    icon: const Icon(Icons.content_copy_rounded, color: Colors.grey, size: 18),
+                    icon: const Icon(
+                      Icons.content_copy_rounded,
+                      color: Colors.grey,
+                      size: 18,
+                    ),
                     tooltip: 'Copy Ticket',
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),

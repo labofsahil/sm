@@ -27,19 +27,14 @@ class ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = gradientColors ??
-        const [
-          AppTheme.primaryDark,
-          AppTheme.primary,
-        ];
+    final colors =
+        gradientColors ?? const [AppTheme.primaryDark, AppTheme.primary];
     final bool isEnabled = onPressed != null && !isLoading;
 
     return Container(
       height: height,
       decoration: BoxDecoration(
-        gradient: isEnabled
-            ? LinearGradient(colors: colors)
-            : null,
+        gradient: isEnabled ? LinearGradient(colors: colors) : null,
         color: isEnabled ? null : const Color(0xFF1E1E26),
         borderRadius: BorderRadius.circular(borderRadius),
         boxShadow: isEnabled
@@ -64,24 +59,29 @@ class ActionButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 20),
         ),
         child: isLoading
-            ? const SpinKitThreeBounce(
-                color: Colors.white,
-                size: 20,
-              )
+            ? const SpinKitThreeBounce(color: Colors.white, size: 20)
             : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (icon != null) ...[
-                    Icon(icon, color: isEnabled ? Colors.white : Colors.grey[600], size: 20),
+                    Icon(
+                      icon,
+                      color: isEnabled ? Colors.white : Colors.grey[600],
+                      size: 20,
+                    ),
                     const SizedBox(width: 10),
                   ],
-                  Text(
-                    text,
-                    style: GoogleFonts.inter(
-                      fontWeight: FontWeight.bold,
-                      fontSize: fontSize,
-                      color: isEnabled ? Colors.white : Colors.grey[600],
+                  Flexible(
+                    child: Text(
+                      text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontWeight: FontWeight.bold,
+                        fontSize: fontSize,
+                        color: isEnabled ? Colors.white : Colors.grey[600],
+                      ),
                     ),
                   ),
                 ],

@@ -28,6 +28,24 @@ class AppTheme {
   static const Color surfaceElevated = Color(0xFF181820);
   static const Color surfaceDark = Color(0xFF0D0D10);
   static const Color border = Color(0xFF24242A);
+
+  // Text roles, matched to the greys already used across the UI.
+  static const Color textPrimary = Color(0xFFF5F5F7);
+  static const Color textSecondary = Color(0xFFBDBDBD);
+  static const Color textMuted = Color(0xFF9E9E9E);
+  static const Color textFaint = Color(0xFF757575);
+
+  // Shared geometry so cards and chips stay on one scale.
+  static const double radiusSm = 8;
+  static const double radiusMd = 16;
+  static const double radiusLg = 24;
+
+  // 4 px spacing scale.
+  static const double spaceXs = 4;
+  static const double spaceSm = 8;
+  static const double spaceMd = 16;
+  static const double spaceLg = 24;
+  static const double spaceXl = 32;
   static const Color borderSubtle = Color(0xFF1E1E26);
 
   // Gradients

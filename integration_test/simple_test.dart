@@ -10,6 +10,7 @@ void main() {
     await tester.pumpWidget(const SendmeApp());
     await tester.pumpAndSettle();
     expect(find.text('SENDME'), findsOneWidget);
-    expect(find.text('Share Files'), findsOneWidget);
+    expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Receive'), findsOneWidget);
   });
 }

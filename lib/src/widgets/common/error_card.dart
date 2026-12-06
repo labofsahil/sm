@@ -21,9 +21,7 @@ class ErrorCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.errorColor.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppTheme.errorColor.withValues(alpha: 0.3),
-        ),
+        border: Border.all(color: AppTheme.errorColor.withValues(alpha: 0.3)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -62,7 +60,11 @@ class ErrorCard extends StatelessWidget {
             IconButton(
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
-              icon: const Icon(Icons.close_rounded, color: Colors.grey, size: 16),
+              icon: const Icon(
+                Icons.close_rounded,
+                color: Colors.grey,
+                size: 16,
+              ),
               onPressed: onDismiss,
             ),
         ],

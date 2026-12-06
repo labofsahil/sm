@@ -81,66 +81,72 @@ class SendTab extends StatelessWidget {
   }
 
   Widget _buildSendDropZone() {
-    return GestureDetector(
-      onTap: onPickFile,
-      child: Container(
-        height: 200,
-        decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-            color: sendPath != null ? AppTheme.primary : AppTheme.border,
-            width: 2,
+    return Semantics(
+      button: true,
+      container: true,
+      label: 'Choose a file or folder to share',
+      child: InkWell(
+        onTap: onPickFile,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        child: Container(
+          height: 200,
+          decoration: BoxDecoration(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            border: Border.all(
+              color: sendPath != null ? AppTheme.primary : AppTheme.border,
+              width: 2,
+            ),
           ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: AppTheme.primary.withValues(alpha: 0.1),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.cloud_upload_outlined,
-                color: AppTheme.primaryLight,
-                size: 40,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Select what you want to share',
-              style: GoogleFonts.outfit(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                TextButton.icon(
-                  onPressed: onPickFile,
-                  icon: const Icon(Icons.insert_drive_file_rounded, size: 16),
-                  label: const Text('Pick File'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.primaryLight,
-                  ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(width: 12),
-                TextButton.icon(
-                  onPressed: onPickFolder,
-                  icon: const Icon(Icons.folder_open_rounded, size: 16),
-                  label: const Text('Pick Folder'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.primaryLight,
-                  ),
+                child: const Icon(
+                  Icons.cloud_upload_outlined,
+                  color: AppTheme.primaryLight,
+                  size: 40,
                 ),
-              ],
-            ),
-          ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Select what you want to share',
+                style: GoogleFonts.outfit(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton.icon(
+                    onPressed: onPickFile,
+                    icon: const Icon(Icons.insert_drive_file_rounded, size: 16),
+                    label: const Text('Pick File'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppTheme.primaryLight,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  TextButton.icon(
+                    onPressed: onPickFolder,
+                    icon: const Icon(Icons.folder_open_rounded, size: 16),
+                    label: const Text('Pick Folder'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppTheme.primaryLight,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -150,7 +156,7 @@ class SendTab extends StatelessWidget {
     final name = sendPath!.split(Platform.pathSeparator).last.isEmpty
         ? sendPath!
         : sendPath!.split(Platform.pathSeparator).last;
-    final isFolder = Directory(sendPath!).existsSync() || folderStats != null;
+    final isFolder = folderStats != null;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -226,6 +232,7 @@ class SendTab extends StatelessWidget {
           ),
           IconButton(
             onPressed: onClearSelection,
+            tooltip: 'Clear selection',
             icon: const Icon(Icons.close, color: Colors.grey, size: 18),
           ),
         ],
@@ -388,10 +395,7 @@ class SendTab extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Recipient can download using this ticket or by scanning the QR code.',
-              style: GoogleFonts.inter(
-                fontSize: 11,
-                color: Colors.grey[600],
-              ),
+              style: GoogleFonts.inter(fontSize: 11, color: Colors.grey[600]),
             ),
           ],
           const SizedBox(height: 28),

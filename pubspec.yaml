@@ -73,6 +73,11 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  # Bundled typefaces. google_fonts resolves these asset files by
+  # `<Family>-<Style>.ttf` and never touches the network (see main.dart).
+  assets:
+    - assets/google_fonts/
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

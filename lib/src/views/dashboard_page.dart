@@ -7,14 +7,14 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../state/history_controller.dart';
 import '../state/log_controller.dart';
 import '../state/transfer_controller.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/common/brand_mark.dart';
+import '../widgets/common/dashboard_tab_bar.dart';
 import '../widgets/common/pulse_dot.dart';
 import '../widgets/folder_picker_modal.dart';
-import 'tabs/history_tab.dart';
 import 'tabs/logs_tab.dart';
 import 'tabs/receive_tab.dart';
 import 'tabs/send_tab.dart';
@@ -29,7 +29,6 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  late final HistoryController _history;
   late final LogController _logs;
   late final TransferController _transfer;
   final ScrollController _logsScrollController = ScrollController();
@@ -37,12 +36,10 @@ class _DashboardPageState extends State<DashboardPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
-    _history = HistoryController();
+    _tabController = TabController(length: 3, vsync: this);
     _logs = LogController();
-    _transfer = TransferController(history: _history);
+    _transfer = TransferController();
     _transfer.onDestinationRequired = _pickDestFolder;
-    unawaited(_history.load());
     unawaited(_transfer.initializeDestination());
     _logs.onAppended = _scrollLogsToBottom;
     _logs.start();
@@ -63,7 +60,6 @@ class _DashboardPageState extends State<DashboardPage>
     _logs.dispose();
     _transfer.onDestinationRequired = null;
     _transfer.dispose();
-    _history.dispose();
     _logsScrollController.dispose();
     _tabController.dispose();
     super.dispose();
@@ -173,10 +169,7 @@ class _DashboardPageState extends State<DashboardPage>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text(
-              'Cancel',
-              style: TextStyle(color: Colors.grey),
-            ),
+            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
           ),
           ElevatedButton(
             onPressed: () {
@@ -209,7 +202,7 @@ class _DashboardPageState extends State<DashboardPage>
         content: Text(
           'Files and folders are saved directly to your device\'s public Downloads folder (Downloads/Sendme).\n\n'
           'Current Location:\n${_transfer.destController.text}\n\n'
-          'You can open this folder using your File Manager or tap "Open Folder" in the History tab to browse complete nested folder structures.',
+          'Downloads keep the folder structure of the sender. Use your File Manager to browse the saved files.',
           style: GoogleFonts.inter(
             color: Colors.grey[300],
             fontSize: 13,
@@ -275,7 +268,7 @@ class _DashboardPageState extends State<DashboardPage>
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_transfer, _history, _logs]),
+      listenable: Listenable.merge([_transfer, _logs]),
       builder: (context, _) {
         return Scaffold(
           body: SafeArea(
@@ -287,7 +280,7 @@ class _DashboardPageState extends State<DashboardPage>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildHeader(),
-                  _buildTabBar(),
+                  DashboardTabBar(controller: _tabController),
                   Expanded(
                     child: TabBarView(
                       controller: _tabController,
@@ -323,14 +316,6 @@ class _DashboardPageState extends State<DashboardPage>
                           onStartDownloading: _transfer.startDownloading,
                           onCancelDownloading: _transfer.cancelDownloading,
                         ),
-                        HistoryTab(
-                          history: _history.history,
-                          onClearHistory: _history.clear,
-                          onDeleteItem: (index) async {
-                            final item = _history.history[index];
-                            await _history.remove(item);
-                          },
-                        ),
                         LogsTab(
                           logs: _logs.logs,
                           scrollController: _logsScrollController,
@@ -353,54 +338,45 @@ class _DashboardPageState extends State<DashboardPage>
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  gradient: AppTheme.logoGradient,
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.primary.withValues(alpha: 0.3),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.swap_horizontal_circle_outlined,
-                  color: Colors.white,
-                  size: 26,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'SENDME',
-                    style: GoogleFonts.outfit(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.5,
-                      color: Colors.white,
-                    ),
+          Expanded(
+            child: Row(
+              children: [
+                const BrandMark(size: 46),
+                const SizedBox(width: 14),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'SENDME',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.outfit(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.5,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        'Iroh Peer-to-Peer Portal',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          color: Colors.grey[500],
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    'Iroh Peer-to-Peer Portal',
-                    style: GoogleFonts.inter(
-                      fontSize: 12,
-                      color: Colors.grey[500],
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 12),
           // Status badge
           _transfer.isSending || _transfer.isReceiving
               ? Container(
@@ -466,66 +442,6 @@ class _DashboardPageState extends State<DashboardPage>
                     ],
                   ),
                 ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTabBar() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: TabBar(
-        controller: _tabController,
-        indicator: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          gradient: AppTheme.primaryGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AppTheme.primaryDark.withValues(alpha: 0.2),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        labelColor: Colors.white,
-        unselectedLabelColor: Colors.grey[500],
-        labelStyle: GoogleFonts.inter(
-          fontWeight: FontWeight.bold,
-          fontSize: 13,
-        ),
-        unselectedLabelStyle: GoogleFonts.inter(
-          fontWeight: FontWeight.w600,
-          fontSize: 13,
-        ),
-        indicatorSize: TabBarIndicatorSize.tab,
-        dividerColor: Colors.transparent,
-        tabs: const [
-          Tab(
-            text: 'Share Files',
-            icon: Icon(Icons.send_rounded, size: 18),
-            iconMargin: EdgeInsets.only(bottom: 4),
-          ),
-          Tab(
-            text: 'Receive Files',
-            icon: Icon(Icons.download_rounded, size: 18),
-            iconMargin: EdgeInsets.only(bottom: 4),
-          ),
-          Tab(
-            text: 'History',
-            icon: Icon(Icons.history_rounded, size: 18),
-            iconMargin: EdgeInsets.only(bottom: 4),
-          ),
-          Tab(
-            text: 'Debug Logs',
-            icon: Icon(Icons.terminal_rounded, size: 18),
-            iconMargin: EdgeInsets.only(bottom: 4),
-          ),
         ],
       ),
     );

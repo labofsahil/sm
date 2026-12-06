@@ -4,11 +4,7 @@ class PulseDot extends StatefulWidget {
   final Color color;
   final double size;
 
-  const PulseDot({
-    super.key,
-    required this.color,
-    this.size = 8,
-  });
+  const PulseDot({super.key, required this.color, this.size = 8});
 
   @override
   State<PulseDot> createState() => _PulseDotState();
@@ -26,9 +22,10 @@ class _PulseDotState extends State<PulseDot>
       vsync: this,
       duration: const Duration(seconds: 2),
     )..repeat(reverse: true);
-    _animation = Tween<double>(begin: 0.35, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-    );
+    _animation = Tween<double>(
+      begin: 0.35,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
   }
 
   @override

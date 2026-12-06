@@ -48,13 +48,15 @@ class _LogsTabState extends State<LogsTab> {
       final lower = line.toLowerCase();
       // Level filter
       if (_selectedLevel == LogLevelFilter.error) {
-        if (!lower.contains('[error]') && !lower.contains('error')) return false;
+        if (!lower.contains('[error]') && !lower.contains('error'))
+          return false;
       } else if (_selectedLevel == LogLevelFilter.warn) {
         if (!lower.contains('[warn]') && !lower.contains('warn')) return false;
       } else if (_selectedLevel == LogLevelFilter.info) {
         if (!lower.contains('[info]') && !lower.contains('info')) return false;
       } else if (_selectedLevel == LogLevelFilter.debug) {
-        if (!lower.contains('[debug]') && !lower.contains('debug')) return false;
+        if (!lower.contains('[debug]') && !lower.contains('debug'))
+          return false;
       }
 
       // Search text filter
@@ -88,10 +90,11 @@ class _LogsTabState extends State<LogsTab> {
       children: [
         // Controls Header
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+          padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
           child: Column(
             children: [
-              // Top action bar
+              // Title block and actions: the title takes the space it needs
+              // and ellipsizes, so the two icon buttons never get pushed off.
               Row(
                 children: [
                   const Icon(
@@ -99,45 +102,54 @@ class _LogsTabState extends State<LogsTab> {
                     color: AppTheme.primaryLight,
                     size: 20,
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Rust Debug Logs',
-                    style: GoogleFonts.inter(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Rust Debug Logs',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          '${filtered.length} of ${widget.logs.length} lines',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(
+                            color: Colors.grey[500],
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const Spacer(),
-                  Text(
-                    '${filtered.length}/${widget.logs.length} lines',
-                    style: GoogleFonts.inter(
-                      color: Colors.grey[500],
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton.icon(
+                  IconButton(
                     onPressed: widget.logs.isEmpty ? null : widget.onCopyLogs,
-                    icon: const Icon(Icons.copy_rounded, size: 15),
-                    label: const Text('Copy'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.grey[300],
-                      disabledForegroundColor: Colors.grey[700],
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      textStyle: GoogleFonts.inter(fontSize: 12),
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    tooltip: 'Copy logs',
+                    color: Colors.grey[300],
+                    disabledColor: Colors.grey[700],
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
                     ),
                   ),
-                  TextButton.icon(
-                    onPressed:
-                        widget.logs.isEmpty ? null : widget.onClearLogs,
-                    icon: const Icon(Icons.delete_sweep_rounded, size: 15),
-                    label: const Text('Clear'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.grey[300],
-                      disabledForegroundColor: Colors.grey[700],
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      textStyle: GoogleFonts.inter(fontSize: 12),
+                  IconButton(
+                    onPressed: widget.logs.isEmpty ? null : widget.onClearLogs,
+                    icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                    tooltip: 'Clear logs',
+                    color: Colors.grey[300],
+                    disabledColor: Colors.grey[700],
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
                     ),
                   ),
                 ],
@@ -145,93 +157,99 @@ class _LogsTabState extends State<LogsTab> {
               const SizedBox(height: 10),
 
               // Search & Filter row
-              Row(
-                children: [
-                  // Search field
-                  Expanded(
-                    child: Container(
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppTheme.border),
+              Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: Container(
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  padding: const EdgeInsets.only(left: 12, right: 4),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.search_rounded,
+                        color: Colors.grey,
+                        size: 18,
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.search_rounded,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          keyboardAppearance: Brightness.dark,
+                          style: GoogleFonts.inter(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            border: InputBorder.none,
+                            hintText: 'Search logs...',
+                            hintStyle: GoogleFonts.inter(
+                              color: Colors.grey[600],
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_searchQuery.isNotEmpty)
+                        IconButton(
+                          onPressed: _searchController.clear,
+                          tooltip: 'Clear search',
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(
+                            Icons.close_rounded,
                             color: Colors.grey,
                             size: 16,
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: _searchController,
-                              style: GoogleFonts.inter(
-                                color: Colors.white,
-                                fontSize: 12,
-                              ),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                border: InputBorder.none,
-                                hintText: 'Search logs...',
-                                hintStyle: GoogleFonts.inter(
-                                  color: Colors.grey[600],
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
                           ),
-                          if (_searchQuery.isNotEmpty)
-                            GestureDetector(
-                              onTap: () => _searchController.clear(),
-                              child: const Icon(
-                                Icons.close_rounded,
-                                color: Colors.grey,
-                                size: 16,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                        ),
+                    ],
                   ),
-                ],
+                ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
 
               // Log level filter chips
-              SizedBox(
-                height: 32,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    _buildLevelChip('ALL', LogLevelFilter.all),
-                    const SizedBox(width: 6),
-                    _buildLevelChip(
-                      'ERROR',
-                      LogLevelFilter.error,
-                      color: AppTheme.errorColor,
-                    ),
-                    const SizedBox(width: 6),
-                    _buildLevelChip(
-                      'WARN',
-                      LogLevelFilter.warn,
-                      color: AppTheme.warningColor,
-                    ),
-                    const SizedBox(width: 6),
-                    _buildLevelChip(
-                      'INFO',
-                      LogLevelFilter.info,
-                      color: AppTheme.emeraldColor,
-                    ),
-                    const SizedBox(width: 6),
-                    _buildLevelChip(
-                      'DEBUG',
-                      LogLevelFilter.debug,
-                      color: AppTheme.secondary,
-                    ),
-                  ],
+              Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _buildLevelChip('ALL', LogLevelFilter.all),
+                      const SizedBox(width: 6),
+                      _buildLevelChip(
+                        'ERROR',
+                        LogLevelFilter.error,
+                        color: AppTheme.errorColor,
+                      ),
+                      const SizedBox(width: 6),
+                      _buildLevelChip(
+                        'WARN',
+                        LogLevelFilter.warn,
+                        color: AppTheme.warningColor,
+                      ),
+                      const SizedBox(width: 6),
+                      _buildLevelChip(
+                        'INFO',
+                        LogLevelFilter.info,
+                        color: AppTheme.emeraldColor,
+                      ),
+                      const SizedBox(width: 6),
+                      _buildLevelChip(
+                        'DEBUG',
+                        LogLevelFilter.debug,
+                        color: AppTheme.secondary,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -296,35 +314,36 @@ class _LogsTabState extends State<LogsTab> {
     );
   }
 
-  Widget _buildLevelChip(
-    String label,
-    LogLevelFilter filter, {
-    Color? color,
-  }) {
+  Widget _buildLevelChip(String label, LogLevelFilter filter, {Color? color}) {
     final isSelected = _selectedLevel == filter;
     final activeColor = color ?? AppTheme.primary;
 
-    return InkWell(
-      onTap: () => setState(() => _selectedLevel = filter),
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? activeColor.withValues(alpha: 0.2)
-              : AppTheme.surface,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isSelected ? activeColor : AppTheme.border,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: InkWell(
+        onTap: () => setState(() => _selectedLevel = filter),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? activeColor.withValues(alpha: 0.2)
+                : AppTheme.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected ? activeColor : AppTheme.border,
+            ),
           ),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: GoogleFonts.inter(
-            fontSize: 11,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            color: isSelected ? Colors.white : Colors.grey[400],
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: GoogleFonts.inter(
+              fontSize: 11,
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+              color: isSelected ? Colors.white : Colors.grey[400],
+            ),
           ),
         ),
       ),
