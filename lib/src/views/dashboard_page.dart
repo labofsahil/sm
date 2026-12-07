@@ -2,23 +2,25 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../state/history_controller.dart';
+import '../services/storage_service.dart';
 import '../state/log_controller.dart';
 import '../state/transfer_controller.dart';
-import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
-import '../widgets/common/pulse_dot.dart';
+import '../theme/forui_theme.dart';
+import '../widgets/common/brand_mark.dart';
+import '../widgets/common/status_pill.dart';
 import '../widgets/folder_picker_modal.dart';
-import 'tabs/history_tab.dart';
 import 'tabs/logs_tab.dart';
 import 'tabs/receive_tab.dart';
 import 'tabs/send_tab.dart';
 
+/// The app shell: a plain-language header, three tabs, and every transfer
+/// action in one place.
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
 
@@ -26,10 +28,8 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-  late final HistoryController _history;
+class _DashboardPageState extends State<DashboardPage> {
+  late final FTabControl _tabs = FTabControl.managed(initial: 0);
   late final LogController _logs;
   late final TransferController _transfer;
   final ScrollController _logsScrollController = ScrollController();
@@ -37,12 +37,9 @@ class _DashboardPageState extends State<DashboardPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
-    _history = HistoryController();
     _logs = LogController();
-    _transfer = TransferController(history: _history);
+    _transfer = TransferController();
     _transfer.onDestinationRequired = _pickDestFolder;
-    unawaited(_history.load());
     unawaited(_transfer.initializeDestination());
     _logs.onAppended = _scrollLogsToBottom;
     _logs.start();
@@ -63,9 +60,7 @@ class _DashboardPageState extends State<DashboardPage>
     _logs.dispose();
     _transfer.onDestinationRequired = null;
     _transfer.dispose();
-    _history.dispose();
     _logsScrollController.dispose();
-    _tabController.dispose();
     super.dispose();
   }
 
@@ -77,7 +72,7 @@ class _DashboardPageState extends State<DashboardPage>
         _transfer.selectSendFile(path);
       }
     } catch (e) {
-      _transfer.reportSendError('Error picking file: $e');
+      _transfer.reportSendError('Could not open that file: $e');
     }
   }
 
@@ -99,12 +94,9 @@ class _DashboardPageState extends State<DashboardPage>
       if (selectedPath != null && selectedPath.isNotEmpty) {
         if (selectedPath == '/' || selectedPath == '\\') {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Cannot share root directory. Please select a specific folder.',
-                ),
-              ),
+            AppToast.warn(
+              context,
+              'Pick a specific folder — the whole root cannot be shared.',
             );
           }
           return;
@@ -115,7 +107,7 @@ class _DashboardPageState extends State<DashboardPage>
         _transfer.selectSendFolder(selectedPath, stats);
       }
     } catch (e) {
-      _transfer.reportSendError('Error picking folder: $e');
+      _transfer.reportSendError('Could not read that folder: $e');
     }
   }
 
@@ -128,12 +120,9 @@ class _DashboardPageState extends State<DashboardPage>
       if (selectedPath != null && selectedPath.isNotEmpty) {
         if (selectedPath == '/' || selectedPath == '\\') {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Cannot use root directory. Please select a specific folder.',
-                ),
-              ),
+            AppToast.warn(
+              context,
+              'Pick a specific folder to save into.',
             );
           }
           return;
@@ -143,9 +132,7 @@ class _DashboardPageState extends State<DashboardPage>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error picking folder: $e')));
+        AppToast.warn(context, 'Could not open the folder list: $e');
       }
     }
   }
@@ -154,40 +141,33 @@ class _DashboardPageState extends State<DashboardPage>
     return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        title: Text(
-          'Storage Permission Required',
-          style: GoogleFonts.inter(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
+        title: Text('Allow all files?', style: AppText.title),
         content: Text(
-          'Sendme requires All Files Access to share entire directories and their contents over P2P.\n\nPlease enable permission in Settings.',
-          style: GoogleFonts.inter(
-            color: Colors.grey[300],
-            fontSize: 13,
-            height: 1.5,
-          ),
+          'Sendme needs All Files Access to share a whole folder and to save '
+          'downloads into Downloads/Sendme.\n\nYou can grant it in settings; '
+          'picking a single file works without it.',
+          style: AppText.body.copyWith(color: AppColors.muted),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(
+          AppSpace.lg,
+          0,
+          AppSpace.lg,
+          AppSpace.lg,
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text(
-              'Cancel',
-              style: TextStyle(color: Colors.grey),
-            ),
+          FButton(
+            onPress: () => Navigator.pop(ctx, false),
+            variant: FButtonVariant.ghost,
+            size: FButtonSizeVariant.sm,
+            child: const Text('Not now'),
           ),
-          ElevatedButton(
-            onPressed: () {
+          FButton(
+            onPress: () {
               Navigator.pop(ctx, true);
               StorageService.requestStoragePermission();
             },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primary,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Open Settings'),
+            size: FButtonSizeVariant.sm,
+            child: const Text('Open settings'),
           ),
         ],
       ),
@@ -195,37 +175,48 @@ class _DashboardPageState extends State<DashboardPage>
   }
 
   void _showStorageInfoDialog() {
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        title: Text(
-          'Storage Location Info',
-          style: GoogleFonts.inter(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: Text(
-          'Files and folders are saved directly to your device\'s public Downloads folder (Downloads/Sendme).\n\n'
-          'Current Location:\n${_transfer.destController.text}\n\n'
-          'You can open this folder using your File Manager or tap "Open Folder" in the History tab to browse complete nested folder structures.',
-          style: GoogleFonts.inter(
-            color: Colors.grey[300],
-            fontSize: 13,
-            height: 1.5,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'OK',
-              style: GoogleFonts.inter(
-                color: AppTheme.primaryLight,
-                fontWeight: FontWeight.bold,
+        title: Text('Where files are saved', style: AppText.title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Downloads keep the sender\'s folder structure. Browse them with '
+              'your file manager.',
+              style: AppText.body.copyWith(color: AppColors.muted),
+            ),
+            const SizedBox(height: AppSpace.lg),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(AppSpace.md),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Text(
+                _transfer.destController.text.isEmpty
+                    ? 'Downloads/Sendme'
+                    : _transfer.destController.text,
+                style: AppText.numeric.copyWith(fontSize: 12),
               ),
             ),
+          ],
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(
+          AppSpace.lg,
+          0,
+          AppSpace.lg,
+          AppSpace.lg,
+        ),
+        actions: [
+          FButton(
+            onPress: () => Navigator.pop(context),
+            size: FButtonSizeVariant.sm,
+            child: const Text('Got it'),
           ),
         ],
       ),
@@ -236,296 +227,179 @@ class _DashboardPageState extends State<DashboardPage>
     final logs = _logs.logs;
     if (logs.isEmpty) return;
     Clipboard.setData(ClipboardData(text: logs.join('\n')));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            Icon(Icons.check_circle, color: AppTheme.emeraldAccentColor),
-            SizedBox(width: 8),
-            Text('Logs copied to clipboard'),
-          ],
-        ),
-      ),
-    );
+    AppToast.confirm(context, 'Logs copied');
   }
 
-  void _copyToClipboard(String text) {
+  void _copyTicket(String text) {
+    if (text.isEmpty) return;
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            Icon(Icons.check_circle, color: AppTheme.emeraldAccentColor),
-            SizedBox(width: 8),
-            Text('Ticket copied to clipboard'),
-          ],
-        ),
-      ),
-    );
+    AppToast.confirm(context, 'Share code copied');
   }
 
   void _shareTicket(String text) {
+    if (text.isEmpty) return;
     unawaited(
       SharePlus.instance.share(
-        ShareParams(text: text, subject: 'Sendme P2P Ticket'),
+        ShareParams(text: text, subject: 'Sendme share code'),
       ),
     );
+  }
+
+  void _clearLogs() {
+    _logs.clear();
+    AppToast.confirm(context, 'Logs cleared');
+  }
+
+  (String, StatusTone) get _status {
+    if (_transfer.isReceiving) return ('Receiving', StatusTone.active);
+    if (_transfer.isSending) return ('Sharing', StatusTone.live);
+    if (_transfer.sendError != null || _transfer.receiveError != null) {
+      return ('Needs attention', StatusTone.error);
+    }
+    return ('Idle', StatusTone.idle);
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_transfer, _history, _logs]),
+      listenable: Listenable.merge([_transfer, _logs]),
       builder: (context, _) {
-        return Scaffold(
-          body: SafeArea(
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: AppTheme.backgroundGradient,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildHeader(),
-                  _buildTabBar(),
-                  Expanded(
-                    child: TabBarView(
-                      controller: _tabController,
-                      children: [
-                        SendTab(
-                          sendPath: _transfer.sendPath,
-                          folderStats: _transfer.folderStats,
-                          isSending: _transfer.isSending,
-                          isImporting: _transfer.isImporting,
-                          sendTicket: _transfer.sendTicket,
-                          sendStatus: _transfer.sendStatus,
-                          sendProgress: _transfer.sendProgress,
-                          sendError: _transfer.sendError,
-                          onPickFile: _pickSendFile,
-                          onPickFolder: _pickSendFolder,
-                          onClearSelection: _transfer.clearSendSelection,
-                          onStartSharing: _transfer.startSharing,
-                          onStopSharing: _transfer.stopSharing,
-                          onCopyTicket: _copyToClipboard,
-                          onShareTicket: _shareTicket,
-                        ),
-                        ReceiveTab(
-                          ticketController: _transfer.ticketController,
-                          destController: _transfer.destController,
-                          isReceiving: _transfer.isReceiving,
-                          receiveStatus: _transfer.receiveStatus,
-                          receiveProgress: _transfer.receiveProgress,
-                          receiveSpeed: _transfer.receiveSpeed,
-                          elapsedTime: _transfer.elapsedTime,
-                          receiveError: _transfer.receiveError,
-                          onPickDestFolder: _pickDestFolder,
-                          onShowStorageInfo: _showStorageInfoDialog,
-                          onStartDownloading: _transfer.startDownloading,
-                          onCancelDownloading: _transfer.cancelDownloading,
-                        ),
-                        HistoryTab(
-                          history: _history.history,
-                          onClearHistory: _history.clear,
-                          onDeleteItem: (index) async {
-                            final item = _history.history[index];
-                            await _history.remove(item);
-                          },
-                        ),
-                        LogsTab(
-                          logs: _logs.logs,
-                          scrollController: _logsScrollController,
-                          onCopyLogs: _copyLogsToClipboard,
-                          onClearLogs: _logs.clear,
-                        ),
-                      ],
-                    ),
+        final (statusLabel, tone) = _status;
+        return FScaffold(
+          header: _DashboardHeader(label: statusLabel, tone: tone),
+          childPad: false,
+          child: FTabs(
+            control: _tabs,
+            expands: true,
+            children: [
+              FTabEntry(
+                label: const Text('Send'),
+                child: _TabViewport(
+                  child: SendTab(
+                    sendPath: _transfer.sendPath,
+                    folderStats: _transfer.folderStats,
+                    isSending: _transfer.isSending,
+                    isImporting: _transfer.isImporting,
+                    sendTicket: _transfer.sendTicket,
+                    sendStatus: _transfer.sendStatus,
+                    sendProgress: _transfer.sendProgress,
+                    sendError: _transfer.sendError,
+                    onPickFile: _pickSendFile,
+                    onPickFolder: _pickSendFolder,
+                    onClearSelection: _transfer.clearSendSelection,
+                    onStartSharing: _transfer.startSharing,
+                    onStopSharing: _transfer.stopSharing,
+                    onCopyTicket: _copyTicket,
+                    onShareTicket: _shareTicket,
                   ),
-                ],
+                ),
               ),
-            ),
+              FTabEntry(
+                label: const Text('Receive'),
+                child: _TabViewport(
+                  child: ReceiveTab(
+                    ticketController: _transfer.ticketController,
+                    destController: _transfer.destController,
+                    isReceiving: _transfer.isReceiving,
+                    receiveStatus: _transfer.receiveStatus,
+                    receiveProgress: _transfer.receiveProgress,
+                    receiveSpeed: _transfer.receiveSpeed,
+                    elapsedTime: _transfer.elapsedTime,
+                    receiveError: _transfer.receiveError,
+                    onPickDestFolder: _pickDestFolder,
+                    onShowStorageInfo: _showStorageInfoDialog,
+                    onStartDownloading: _transfer.startDownloading,
+                    onCancelDownloading: _transfer.cancelDownloading,
+                  ),
+                ),
+              ),
+              FTabEntry(
+                label: const Text('Logs'),
+                child: _TabViewport(
+                  child: LogsTab(
+                    logs: _logs.logs,
+                    scrollController: _logsScrollController,
+                    onCopyLogs: _copyLogsToClipboard,
+                    onClearLogs: _clearLogs,
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       },
     );
   }
+}
 
-  Widget _buildHeader() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  gradient: AppTheme.logoGradient,
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.primary.withValues(alpha: 0.3),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.swap_horizontal_circle_outlined,
-                  color: Colors.white,
-                  size: 26,
-                ),
+/// Keeps the reading column comfortable on tablets and wide windows instead of
+/// stretching a phone layout edge to edge.
+class _TabViewport extends StatelessWidget {
+  const _TabViewport({required this.child});
+
+  final Widget child;
+
+  static const double maxWidth = 640;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth <= maxWidth) return child;
+        return Center(
+          child: Container(
+            width: maxWidth,
+            height: constraints.maxHeight,
+            decoration: const BoxDecoration(
+              border: Border.symmetric(
+                vertical: BorderSide(color: AppColors.border),
               ),
-              const SizedBox(width: 14),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'SENDME',
-                    style: GoogleFonts.outfit(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.5,
-                      color: Colors.white,
-                    ),
-                  ),
-                  Text(
-                    'Iroh Peer-to-Peer Portal',
-                    style: GoogleFonts.inter(
-                      fontSize: 12,
-                      color: Colors.grey[500],
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+            ),
+            child: child,
           ),
-          // Status badge
-          _transfer.isSending || _transfer.isReceiving
-              ? Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.emeraldColor.withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(30),
-                    border: Border.all(
-                      color: AppTheme.emeraldAccentColor.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const PulseDot(color: AppTheme.emeraldAccentColor),
-                      const SizedBox(width: 6),
-                      Text(
-                        _transfer.isSending ? 'SHARING' : 'DOWNLOADING',
-                        style: GoogleFonts.inter(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.emeraldAccentColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              : Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(30),
-                    border: Border.all(
-                      color: Colors.grey.withValues(alpha: 0.2),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 6,
-                        height: 6,
-                        decoration: const BoxDecoration(
-                          color: Colors.grey,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'IDLE',
-                        style: GoogleFonts.inter(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.grey[400],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-        ],
-      ),
+        );
+      },
     );
   }
+}
 
-  Widget _buildTabBar() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border),
+class _DashboardHeader extends StatelessWidget {
+  const _DashboardHeader({required this.label, required this.tone});
+
+  final String label;
+  final StatusTone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.xl,
+        AppSpace.lg,
+        AppSpace.xl,
+        AppSpace.sm,
       ),
-      child: TabBar(
-        controller: _tabController,
-        indicator: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          gradient: AppTheme.primaryGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AppTheme.primaryDark.withValues(alpha: 0.2),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
+      child: Row(
+        children: [
+          const BrandMark(size: 36),
+          const SizedBox(width: AppSpace.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Sendme', style: AppText.title.copyWith(fontSize: 18)),
+                const SizedBox(height: 1),
+                Text(
+                  'Device to device, no account',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.small.copyWith(fontSize: 12),
+                ),
+              ],
             ),
-          ],
-        ),
-        labelColor: Colors.white,
-        unselectedLabelColor: Colors.grey[500],
-        labelStyle: GoogleFonts.inter(
-          fontWeight: FontWeight.bold,
-          fontSize: 13,
-        ),
-        unselectedLabelStyle: GoogleFonts.inter(
-          fontWeight: FontWeight.w600,
-          fontSize: 13,
-        ),
-        indicatorSize: TabBarIndicatorSize.tab,
-        dividerColor: Colors.transparent,
-        tabs: const [
-          Tab(
-            text: 'Share Files',
-            icon: Icon(Icons.send_rounded, size: 18),
-            iconMargin: EdgeInsets.only(bottom: 4),
           ),
-          Tab(
-            text: 'Receive Files',
-            icon: Icon(Icons.download_rounded, size: 18),
-            iconMargin: EdgeInsets.only(bottom: 4),
-          ),
-          Tab(
-            text: 'History',
-            icon: Icon(Icons.history_rounded, size: 18),
-            iconMargin: EdgeInsets.only(bottom: 4),
-          ),
-          Tab(
-            text: 'Debug Logs',
-            icon: Icon(Icons.terminal_rounded, size: 18),
-            iconMargin: EdgeInsets.only(bottom: 4),
-          ),
+          const SizedBox(width: AppSpace.sm),
+          StatusPill(label: label, tone: tone),
         ],
       ),
     );

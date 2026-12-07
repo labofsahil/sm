@@ -9,7 +9,8 @@ void main() {
   testWidgets('Can load Sendme Dashboard', (WidgetTester tester) async {
     await tester.pumpWidget(const SendmeApp());
     await tester.pumpAndSettle();
-    expect(find.text('SENDME'), findsOneWidget);
-    expect(find.text('Share Files'), findsOneWidget);
+    expect(find.text('Sendme'), findsOneWidget);
+    expect(find.text('Send'), findsOneWidget);
+    expect(find.text('Receive'), findsOneWidget);
   });
 }

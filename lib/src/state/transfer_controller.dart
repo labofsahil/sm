@@ -4,24 +4,28 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../models/transfer_item.dart';
 import '../rust/api/sendme.dart';
 import '../services/storage_service.dart';
-import 'history_controller.dart';
 
 /// Owns the send and receive transfer state machines plus their speed and
 /// elapsed-time metrics. The dashboard renders whatever this exposes and
 /// forwards user intents to [startSharing], [stopSharing],
 /// [startDownloading] and [cancelDownloading].
 class TransferController extends ChangeNotifier {
-  TransferController({
-    required HistoryController history,
-    Future<String?> Function()? resolveDefaultDestination,
-  })  : _history = history,
-        _resolveDefaultDestination = resolveDefaultDestination ??
-            StorageService.defaultDownloadDirectory;
+  TransferController({Future<String?> Function()? resolveDefaultDestination})
+    : _resolveDefaultDestination =
+          resolveDefaultDestination ?? StorageService.defaultDownloadDirectory {
+    ticketController.addListener(_clearReceiveErrorOnEdit);
+  }
 
-  final HistoryController _history;
+  /// A message from the previous attempt should not outlive the edit that
+  /// answers it.
+  void _clearReceiveErrorOnEdit() {
+    if (_disposed || _receiveError == null || _isReceiving) return;
+    _receiveError = null;
+    notifyListeners();
+  }
+
   final Future<String?> Function() _resolveDefaultDestination;
 
   /// Called when a download needs a destination and none is available, so the
@@ -40,10 +44,6 @@ class TransferController extends ChangeNotifier {
   double _sendProgress = 0.0;
   String? _sendError;
   StreamSubscription<SendProgress>? _sendSub;
-
-  /// The history insert for the current share, so stopping it can wait for the
-  /// row to exist before marking it.
-  Future<void>? _pendingSendHistoryInsert;
 
   // Receive state
   int _receiveGeneration = 0;
@@ -119,7 +119,6 @@ class TransferController extends ChangeNotifier {
     if (_isSending) return;
     final generation = ++_sendGeneration;
     final path = _sendPath;
-    var totalSize = BigInt.zero;
     if (path == null || path == '/' || path == '\\') {
       _sendError =
           'Cannot share root directory. Please select a valid file or folder.';
@@ -150,8 +149,7 @@ class TransferController extends ChangeNotifier {
                   : 0.0;
               notifyListeners();
             },
-            importDone: (size) {
-              totalSize = size;
+            importDone: (_) {
               _isImporting = false;
               _sendStatus = 'Import complete. Sharing...';
               _sendProgress = 1.0;
@@ -168,20 +166,6 @@ class TransferController extends ChangeNotifier {
               _sendStatus = 'Active & Available';
               _sendProgress = 1.0;
               notifyListeners();
-              final insert = _history.addEntry(
-                TransferItem(
-                  isSend: true,
-                  path: path,
-                  ticket: ticket,
-                  status: 'Sharing',
-                  size: totalSize,
-                  timestamp: DateTime.now(),
-                  files: [path],
-                ),
-                dedupe: true,
-              );
-              _pendingSendHistoryInsert = insert;
-              unawaited(insert);
             },
             failed: (error) {
               _isSending = false;
@@ -213,24 +197,11 @@ class TransferController extends ChangeNotifier {
 
   Future<void> stopSharing() async {
     final generation = ++_sendGeneration;
-    final ticket = _sendTicket;
-    final pendingInsert = _pendingSendHistoryInsert;
     await _sendSub?.cancel();
     try {
       await stopSend();
     } catch (_) {}
-
-    await _history.ready;
-    if (pendingInsert != null) {
-      try {
-        await pendingInsert;
-      } catch (_) {
-        // A failed insert still leaves the share stoppable.
-      }
-    }
     if (_disposed || generation != _sendGeneration) return;
-    _history.markStopped(ticket);
-    _pendingSendHistoryInsert = null;
     _isSending = false;
     _isImporting = false;
     _sendTicket = null;
@@ -269,8 +240,13 @@ class TransferController extends ChangeNotifier {
     if (_disposed || watched != _receiveGeneration) return;
     if (_isReceiving) return;
     final ticketStr = ticketController.text.trim();
+    if (ticketStr.isEmpty) {
+      _receiveError =
+          'Paste the share ticket you were sent, then start the download.';
+      notifyListeners();
+      return;
+    }
     final dest = destController.text.trim();
-    if (ticketStr.isEmpty) return;
     if (dest.isEmpty) {
       _receiveError = 'Choose a folder to save the download into.';
       notifyListeners();
@@ -355,19 +331,6 @@ class TransferController extends ChangeNotifier {
                   _receiveProgress = 1.0;
                   _receiveSpeed = null;
                   notifyListeners();
-                  unawaited(
-                    _history.addEntry(
-                      TransferItem(
-                        isSend: false,
-                        path: dest,
-                        ticket: ticketStr,
-                        status: 'Completed',
-                        size: totalBytes,
-                        timestamp: DateTime.now(),
-                        files: exportedPaths,
-                      ),
-                    ),
-                  );
                 },
                 failed: (error) {
                   _stopMetricsTimer();
@@ -469,6 +432,7 @@ class TransferController extends ChangeNotifier {
     _metricsTimer?.cancel();
     _sendSub?.cancel();
     _receiveSub?.cancel();
+    ticketController.removeListener(_clearReceiveErrorOnEdit);
     ticketController.dispose();
     destController.dispose();
     super.dispose();

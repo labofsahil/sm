@@ -1,0 +1,237 @@
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../theme/app_theme.dart';
+
+/// The share code, presented as the artifact it is: a dark plate on paper with
+/// a live marker, the code itself in mono, and one clear way to move it to the
+/// other phone.
+class ShareCodePlate extends StatelessWidget {
+  const ShareCodePlate({
+    super.key,
+    required this.ticket,
+    required this.onCopy,
+    required this.onShare,
+    required this.onQr,
+  });
+
+  final String ticket;
+  final VoidCallback onCopy;
+  final VoidCallback onShare;
+  final VoidCallback onQr;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.plate,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+      ),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.xl,
+        AppSpace.lg,
+        AppSpace.xl,
+        AppSpace.xl,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'SHARE CODE',
+                  style: AppText.eyebrow.copyWith(color: AppColors.plateMuted),
+                ),
+              ),
+              _LiveMarker(),
+            ],
+          ),
+          const SizedBox(height: AppSpace.md),
+          Semantics(
+            label: 'Share code. ${ticket.length} characters. Use copy, share '
+                'or the QR code to send it to the other phone.',
+            excludeSemantics: true,
+            child: Container(
+              constraints: const BoxConstraints(maxHeight: 96),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  ticket,
+                  style: AppText.code.copyWith(fontSize: 13, height: 1.6),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpace.lg),
+          Container(height: 1, color: AppColors.plateText.withValues(alpha: 0.12)),
+          const SizedBox(height: AppSpace.lg),
+          Row(
+            children: [
+              Expanded(
+                child: _PlateButton(
+                  icon: FLucideIcons.copy,
+                  label: 'Copy code',
+                  primary: true,
+                  onPress: onCopy,
+                ),
+              ),
+              const SizedBox(width: AppSpace.sm),
+              _PlateIconButton(
+                icon: FLucideIcons.share2,
+                label: 'Share code',
+                onPress: onShare,
+              ),
+              const SizedBox(width: AppSpace.sm),
+              _PlateIconButton(
+                icon: FLucideIcons.qrCode,
+                label: 'Show QR code',
+                onPress: onQr,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveMarker extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.success.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: const BoxDecoration(
+              color: Color(0xFF3DD68C),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            'Waiting',
+            style: AppText.label.copyWith(
+              color: const Color(0xFF8FE3B8),
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlateButton extends StatelessWidget {
+  const _PlateButton({
+    required this.icon,
+    required this.label,
+    required this.onPress,
+    this.primary = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPress;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = primary ? const Color(0xFFFFFFFF) : AppColors.plateText;
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: primary ? AppColors.accent : const Color(0x00000000),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: InkWell(
+          onTap: onPress,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: Container(
+            height: 46,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: primary
+                  ? null
+                  : Border.all(
+                      color: AppColors.plateText.withValues(alpha: 0.22),
+                    ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: fg),
+                const SizedBox(width: AppSpace.sm),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.bodyStrong.copyWith(
+                      color: fg,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlateIconButton extends StatelessWidget {
+  const _PlateIconButton({
+    required this.icon,
+    required this.label,
+    required this.onPress,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPress;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: Material(
+          color: const Color(0x00000000),
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: InkWell(
+            onTap: onPress,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            child: Container(
+              width: 46,
+              height: 46,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                border: Border.all(
+                  color: AppColors.plateText.withValues(alpha: 0.22),
+                ),
+              ),
+              child: Icon(icon, size: 18, color: AppColors.plateText),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

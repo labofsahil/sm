@@ -44,6 +44,8 @@ dependencies:
   google_fonts: ^9.0.0
   flutter_spinkit: ^5.2.1
   qr_flutter: ^4.1.0
+  forui: ^0.28.1
+  material_ui: ^1.12.0
 
 dev_dependencies:
   flutter_test:
@@ -72,6 +74,11 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # Bundled typefaces. google_fonts resolves these asset files by
+  # `<Family>-<Style>.ttf` and never touches the network (see main.dart).
+  assets:
+    - assets/google_fonts/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

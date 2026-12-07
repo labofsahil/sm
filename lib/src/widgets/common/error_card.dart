@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../theme/app_theme.dart';
 
 class ErrorCard extends StatelessWidget {
@@ -19,18 +19,16 @@ class ErrorCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppTheme.errorColor.withValues(alpha: 0.08),
+        color: AppColors.danger.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppTheme.errorColor.withValues(alpha: 0.3),
-        ),
+        border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Icon(
             Icons.error_outline_rounded,
-            color: AppTheme.errorAccentColor,
+            color: AppColors.danger,
             size: 20,
           ),
           const SizedBox(width: 12),
@@ -42,7 +40,7 @@ class ErrorCard extends StatelessWidget {
                   title,
                   style: GoogleFonts.inter(
                     fontWeight: FontWeight.bold,
-                    color: AppTheme.errorAccentColor,
+                    color: AppColors.danger,
                     fontSize: 13,
                   ),
                 ),
@@ -50,7 +48,7 @@ class ErrorCard extends StatelessWidget {
                 Text(
                   message,
                   style: GoogleFonts.inter(
-                    color: Colors.grey[300],
+                    color: AppColors.text,
                     fontSize: 12,
                     height: 1.4,
                   ),
@@ -62,7 +60,11 @@ class ErrorCard extends StatelessWidget {
             IconButton(
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
-              icon: const Icon(Icons.close_rounded, color: Colors.grey, size: 16),
+              icon: const Icon(
+                Icons.close_rounded,
+                color: AppColors.muted,
+                size: 16,
+              ),
               onPressed: onDismiss,
             ),
         ],
