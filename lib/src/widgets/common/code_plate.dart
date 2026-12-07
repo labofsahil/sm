@@ -1,6 +1,7 @@
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../rust/api/sendme.dart';
 import '../../theme/app_theme.dart';
 
 /// The share code, presented as the artifact it is: a dark plate on paper with
@@ -13,9 +14,13 @@ class ShareCodePlate extends StatelessWidget {
     required this.onCopy,
     required this.onShare,
     required this.onQr,
+    this.peerState = SendPeerState.waiting,
   });
 
   final String ticket;
+
+  /// Live state of the session the code belongs to, shown on the plate marker.
+  final SendPeerState peerState;
 
   /// Null while the share code is still being prepared: the action is then
   /// shown disabled instead of acting on an empty ticket.
@@ -25,6 +30,12 @@ class ShareCodePlate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A whole ticket is five mono lines on a phone, so the code box grows with
+    // the screen instead of clipping its last line; only very long codes scroll.
+    final maxCodeHeight = (MediaQuery.sizeOf(context).height * 0.24).clamp(
+      96.0,
+      240.0,
+    );
     return Container(
       decoration: BoxDecoration(
         color: AppColors.plate,
@@ -47,7 +58,7 @@ class ShareCodePlate extends StatelessWidget {
                   style: AppText.eyebrow.copyWith(color: AppColors.plateMuted),
                 ),
               ),
-              _LiveMarker(),
+              _LiveMarker(state: peerState),
             ],
           ),
           const SizedBox(height: AppSpace.md),
@@ -57,7 +68,7 @@ class ShareCodePlate extends StatelessWidget {
                 'or the QR code to send it to the other phone.',
             excludeSemantics: true,
             child: Container(
-              constraints: const BoxConstraints(maxHeight: 96),
+              constraints: BoxConstraints(maxHeight: maxCodeHeight),
               child: SingleChildScrollView(
                 child: SelectableText(
                   ticket,
@@ -103,34 +114,54 @@ class ShareCodePlate extends StatelessWidget {
 }
 
 class _LiveMarker extends StatelessWidget {
+  const _LiveMarker({required this.state});
+
+  final SendPeerState state;
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: AppColors.success.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(AppRadius.pill),
+    final (label, dot, text) = switch (state) {
+      SendPeerState.waiting => (
+        'Waiting',
+        const Color(0xFFF2C744),
+        const Color(0xFFF6DF9B),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: const BoxDecoration(
-              color: Color(0xFF3DD68C),
-              shape: BoxShape.circle,
+      SendPeerState.connected => (
+        'Sending',
+        const Color(0xFF3DD68C),
+        const Color(0xFF8FE3B8),
+      ),
+      SendPeerState.finished => (
+        'Sent',
+        const Color(0xFF3DD68C),
+        const Color(0xFF8FE3B8),
+      ),
+    };
+    return Semantics(
+      liveRegion: true,
+      label: 'Share status: $label',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: dot.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
             ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            'Waiting',
-            style: AppText.label.copyWith(
-              color: const Color(0xFF8FE3B8),
-              letterSpacing: 0.2,
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: AppText.label.copyWith(color: text, letterSpacing: 0.2),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

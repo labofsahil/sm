@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../rust/api/sendme.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common/code_plate.dart';
@@ -22,6 +23,7 @@ class SendTab extends StatelessWidget {
     required this.sendStatus,
     required this.sendProgress,
     required this.sendError,
+    this.peerState = SendPeerState.waiting,
     required this.onPickFile,
     required this.onPickFolder,
     required this.onClearSelection,
@@ -39,6 +41,7 @@ class SendTab extends StatelessWidget {
   final String sendStatus;
   final double sendProgress;
   final String? sendError;
+  final SendPeerState peerState;
   final VoidCallback onPickFile;
   final VoidCallback onPickFolder;
   final VoidCallback onClearSelection;
@@ -272,6 +275,7 @@ class SendTab extends StatelessWidget {
     return [
       ShareCodePlate(
         ticket: hasTicket ? ticket : 'Waiting for the share code…',
+        peerState: peerState,
         onCopy: hasTicket ? () => onCopyTicket(ticket) : null,
         onShare: hasTicket ? () => onShareTicket(ticket) : null,
         onQr: hasTicket
@@ -293,18 +297,20 @@ class SendTab extends StatelessWidget {
                     style: AppText.bodyStrong,
                   ),
                 ),
-                if (sendProgress > 0)
+                if (sendProgress > 0 && sendProgress < 1)
                   Text(
                     '${(sendProgress * 100).clamp(0, 100).round()}%',
                     style: AppText.numeric.copyWith(color: AppColors.muted),
                   ),
               ],
             ),
-            const SizedBox(height: AppSpace.md),
-            FDeterminateProgress(
-              value: sendProgress.clamp(0, 1),
-              semanticsLabel: 'Transfer progress',
-            ),
+            if (sendProgress > 0 && sendProgress < 1) ...[
+              const SizedBox(height: AppSpace.md),
+              FDeterminateProgress(
+                value: sendProgress.clamp(0, 1),
+                semanticsLabel: 'Transfer progress',
+              ),
+            ],
             if (name != null) ...[
               const SizedBox(height: AppSpace.md),
               Row(

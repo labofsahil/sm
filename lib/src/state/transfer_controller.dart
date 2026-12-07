@@ -44,6 +44,8 @@ class TransferController extends ChangeNotifier {
   double _sendProgress = 0.0;
   String? _sendError;
   StreamSubscription<SendProgress>? _sendSub;
+  SendPeerState _peerState = SendPeerState.waiting;
+  Timer? _peerTimer;
 
   // Receive state
   int _receiveGeneration = 0;
@@ -53,6 +55,9 @@ class TransferController extends ChangeNotifier {
   String _receiveStatus = '';
   double _receiveProgress = 0.0;
   String? _receiveError;
+  bool _receiveComplete = false;
+  BigInt _receivedFiles = BigInt.zero;
+  String _receivedDestination = '';
   StreamSubscription<ReceiveProgress>? _receiveSub;
 
   // Speed and elapsed time tracking
@@ -70,6 +75,9 @@ class TransferController extends ChangeNotifier {
   FolderStats? get folderStats => _folderStats;
   bool get isSending => _isSending;
   bool get isImporting => _isImporting;
+
+  /// Whether the other phone has joined the active send session.
+  SendPeerState get peerState => _peerState;
   String? get sendTicket => _sendTicket;
   String get sendStatus => _sendStatus;
   double get sendProgress => _sendProgress;
@@ -82,6 +90,12 @@ class TransferController extends ChangeNotifier {
   String? get receiveSpeed => _receiveSpeed;
   String? get elapsedTime => _elapsedTime;
   String? get receiveError => _receiveError;
+
+  /// True from the moment a download finishes until the user starts another
+  /// one, so the completion stays on screen instead of vanishing with the form.
+  bool get receiveComplete => _receiveComplete;
+  BigInt get receivedFiles => _receivedFiles;
+  String get receivedDestination => _receivedDestination;
 
   /// Sets a picked send file selection.
   void selectSendFile(String path) {
@@ -128,6 +142,7 @@ class TransferController extends ChangeNotifier {
 
     _isSending = true;
     _isImporting = true;
+    _stopPeerPolling();
     _sendTicket = null;
     _sendStatus = 'Initializing...';
     _sendProgress = 0.0;
@@ -163,13 +178,15 @@ class TransferController extends ChangeNotifier {
             sharing: (ticket) {
               _isSending = true;
               _sendTicket = ticket;
-              _sendStatus = 'Active & Available';
+              _sendStatus = 'Waiting for the other phone to connect';
               _sendProgress = 1.0;
+              _startPeerPolling();
               notifyListeners();
             },
             failed: (error) {
               _isSending = false;
               _isImporting = false;
+              _stopPeerPolling();
               _sendError = error;
               _sendStatus = 'Failed: $error';
               notifyListeners();
@@ -180,6 +197,7 @@ class TransferController extends ChangeNotifier {
           if (_disposed || generation != _sendGeneration) return;
           _isSending = false;
           _isImporting = false;
+          _stopPeerPolling();
           _sendError = e.toString();
           _sendStatus = 'Error: $e';
           notifyListeners();
@@ -189,13 +207,45 @@ class TransferController extends ChangeNotifier {
       if (_disposed || generation != _sendGeneration) return;
       _isSending = false;
       _isImporting = false;
+      _stopPeerPolling();
       _sendError = e.toString();
       _sendStatus = 'Error: $e';
       notifyListeners();
     }
   }
 
+  /// The sending phone only learns that the other phone joined through the
+  /// Rust session, so the small peer flag is polled while a share is live.
+  void _startPeerPolling() {
+    _peerTimer?.cancel();
+    _peerState = SendPeerState.waiting;
+    _peerTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
+      if (_disposed || !_isSending) return;
+      final SendPeerState state;
+      try {
+        state = sendPeerState();
+      } catch (_) {
+        return;
+      }
+      if (state == _peerState) return;
+      _peerState = state;
+      _sendStatus = switch (state) {
+        SendPeerState.connected => 'Sending to the other phone…',
+        SendPeerState.finished => 'Sent — the other phone has the files',
+        SendPeerState.waiting => 'Waiting for the other phone to connect',
+      };
+      notifyListeners();
+    });
+  }
+
+  void _stopPeerPolling() {
+    _peerTimer?.cancel();
+    _peerTimer = null;
+    _peerState = SendPeerState.waiting;
+  }
+
   Future<void> stopSharing() async {
+    _stopPeerPolling();
     final generation = ++_sendGeneration;
     await _sendSub?.cancel();
     try {
@@ -266,6 +316,7 @@ class TransferController extends ChangeNotifier {
     _receiveStatus = 'Connecting...';
     _receiveProgress = 0.0;
     _receiveError = null;
+    _receiveComplete = false;
     notifyListeners();
 
     _startMetricsTimer();
@@ -305,20 +356,26 @@ class TransferController extends ChangeNotifier {
                   _updateReceiveSpeed(bytesDownloaded);
                   _receiveStatus =
                       'Downloading: ${StorageService.formatBytes(bytesDownloaded)} / ${StorageService.formatBytes(totalBytes)}';
-                  _receiveProgress = percentage / 100.0;
+                  _receiveProgress = receiveBarProgress(
+                    downloaded: percentage / 100.0,
+                  );
                   notifyListeners();
                 },
                 downloadDone: (totalBytes) {
-                  _receiveStatus = 'Download complete. Exporting...';
-                  _receiveProgress = 1.0;
+                  _receiveProgress = receiveBarProgress(downloaded: 1);
+                  _receiveStatus = 'Download complete. Writing the files...';
                   _receiveSpeed = null;
                   notifyListeners();
                 },
                 exporting: (fileName, bytesExported, bytesTotal) {
-                  _receiveStatus = 'Exporting: $fileName';
-                  _receiveProgress = bytesTotal > BigInt.zero
-                      ? bytesExported.toDouble() / bytesTotal.toDouble()
-                      : 0.0;
+                  _receiveProgress = receiveBarProgress(
+                    exported: bytesTotal > BigInt.zero
+                        ? bytesExported.toDouble() / bytesTotal.toDouble()
+                        : 0,
+                  );
+                  _receiveStatus = fileName.isEmpty
+                      ? 'Writing the files to this phone...'
+                      : 'Writing $fileName';
                   notifyListeners();
                 },
                 finished: (totalFiles, totalBytes, exportedPaths) {
@@ -328,6 +385,9 @@ class TransferController extends ChangeNotifier {
                   }
                   _isReceiving = false;
                   _receiveStatus = 'Success! Saved to $dest';
+                  _receiveComplete = true;
+                  _receivedFiles = totalFiles;
+                  _receivedDestination = dest;
                   _receiveProgress = 1.0;
                   _receiveSpeed = null;
                   notifyListeners();
@@ -376,6 +436,20 @@ class TransferController extends ChangeNotifier {
     _receiveStatus = 'Cancelled';
     _receiveProgress = 0.0;
     _receiveSpeed = null;
+    notifyListeners();
+  }
+
+  /// Returns the receive tab to its "paste a code" form after a finished
+  /// download, ready for the next transfer.
+  void dismissReceiveResult() {
+    if (_disposed) return;
+    _receiveComplete = false;
+    _receiveStatus = '';
+    _receiveProgress = 0.0;
+    _receivedFiles = BigInt.zero;
+    _receivedDestination = '';
+    _receiveError = null;
+    ticketController.clear();
     notifyListeners();
   }
 
@@ -430,6 +504,7 @@ class TransferController extends ChangeNotifier {
       unawaited(_stopQuietly(cancelReceive, 'Failed to cancel download'));
     }
     _metricsTimer?.cancel();
+    _peerTimer?.cancel();
     _sendSub?.cancel();
     _receiveSub?.cancel();
     ticketController.removeListener(_clearReceiveErrorOnEdit);
@@ -448,4 +523,22 @@ class TransferController extends ChangeNotifier {
       debugPrint('$message: $e');
     }
   }
+}
+
+/// The share of the progress bar the receive bar owns while bytes are still
+/// arriving. Writing them to the destination folder fills the rest, so a
+/// finished download never snaps back to 0% when the export phase starts.
+const double _downloadShareOfReceiveBar = 0.9;
+
+/// Combines the two phases of a receive into one bar value.
+///
+/// Pass [downloaded] while bytes are arriving (0 to 1) or [exported] while the
+/// files are being written to the destination (0 to 1). Both phases always
+/// advance and never move the bar backwards.
+double receiveBarProgress({double? downloaded, double? exported}) {
+  if (downloaded != null) {
+    return downloaded.clamp(0.0, 1.0) * _downloadShareOfReceiveBar;
+  }
+  final done = (exported ?? 0.0).clamp(0.0, 1.0);
+  return _downloadShareOfReceiveBar + done * (1 - _downloadShareOfReceiveBar);
 }

@@ -41,4 +41,33 @@ void main() {
       expect(transfer.receiveError, contains('folder'));
     },
   );
+
+  test('the receive bar does not fall back to zero when the export starts', () {
+    // Regression: the export phase used to report its own progress from zero,
+    // so a finished download snapped from 100% back to 0% while the files
+    // were written to the destination folder.
+    final atDownloadEnd = receiveBarProgress(downloaded: 1);
+
+    expect(atDownloadEnd, closeTo(0.9, 1e-9));
+    expect(receiveBarProgress(exported: 0), atDownloadEnd);
+    expect(receiveBarProgress(exported: 0.5), greaterThan(atDownloadEnd));
+    expect(receiveBarProgress(exported: 1), closeTo(1.0, 1e-9));
+  });
+
+  test('the receive bar only ever advances and stops at full', () {
+    var previous = 0.0;
+    for (final step in [0.0, 0.25, 0.5, 0.75, 1.0]) {
+      final value = receiveBarProgress(downloaded: step);
+      expect(value, greaterThanOrEqualTo(previous));
+      previous = value;
+    }
+    for (final step in [0.0, 0.25, 0.5, 1.0]) {
+      final value = receiveBarProgress(exported: step);
+      expect(value, greaterThanOrEqualTo(previous));
+      previous = value;
+    }
+
+    expect(receiveBarProgress(downloaded: 1.4), closeTo(0.9, 1e-9));
+    expect(receiveBarProgress(exported: 2), closeTo(1.0, 1e-9));
+  });
 }

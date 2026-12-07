@@ -6,11 +6,13 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use iroh::protocol::Router;
+use iroh::endpoint::Connection;
+use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::Endpoint;
 use iroh::RelayMode;
 use iroh_blobs::api::blobs::{AddPathOptions, AddProgressItem, ImportMode};
@@ -46,6 +48,17 @@ pub enum SendProgress {
     Sharing { ticket: String },
     /// A fatal error occurred during the send workflow.
     Failed { error: String },
+}
+
+/// Whether the other phone has joined an active send session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendPeerState {
+    /// No phone has connected yet; the share code is being waited on.
+    Waiting,
+    /// At least one phone is connected and pulling the files from this device.
+    Connected,
+    /// A phone connected, took the files and left; the code still serves new phones.
+    Finished,
 }
 
 /// Progress events emitted during the receive (download) lifecycle.
@@ -128,6 +141,64 @@ static SEND_CANCEL: Lazy<watch::Sender<()>> = Lazy::new(|| watch::channel(()).0)
 
 static ACTIVE_RECEIVE: Lazy<Mutex<Option<ReceiveSession>>> = Lazy::new(|| Mutex::new(None));
 
+/// Peers currently connected to the active send session.
+static ACTIVE_PEERS: AtomicU32 = AtomicU32::new(0);
+/// Set once a peer has joined, so the UI can tell "waiting" from "finished".
+static PEER_EVER_CONNECTED: AtomicBool = AtomicBool::new(false);
+
+/// Wraps the blob-serving protocol so a peer joining or leaving the session is
+/// visible to the rest of the app instead of only to iroh's own tracing.
+#[derive(Debug, Clone)]
+struct PeerWatch<H> {
+    inner: Arc<H>,
+}
+
+impl<H> PeerWatch<H> {
+    fn new(inner: H) -> Self {
+        Self {
+            inner: Arc::new(inner),
+        }
+    }
+}
+
+impl<H: ProtocolHandler> ProtocolHandler for PeerWatch<H> {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let peers = ACTIVE_PEERS.fetch_add(1, Ordering::SeqCst) + 1;
+        PEER_EVER_CONNECTED.store(true, Ordering::SeqCst);
+        info!("[SEND] Peer connected, active peers: {}", peers);
+        // `accept` returns once the connection is closed, which is how this
+        // device learns that the other phone has finished and left.
+        let result = self.inner.accept(connection).await;
+        let remaining = ACTIVE_PEERS.load(Ordering::SeqCst).saturating_sub(1);
+        ACTIVE_PEERS.store(remaining, Ordering::SeqCst);
+        info!("[SEND] Peer disconnected, active peers: {}", remaining);
+        result
+    }
+
+    async fn shutdown(&self) {
+        self.inner.shutdown().await;
+    }
+}
+
+/// Whether the other phone has joined the send session that is running now.
+#[flutter_rust_bridge::frb(sync)]
+pub fn send_peer_state() -> SendPeerState {
+    peer_state_from(
+        ACTIVE_PEERS.load(Ordering::SeqCst),
+        PEER_EVER_CONNECTED.load(Ordering::SeqCst),
+    )
+}
+
+fn peer_state_from(active_peers: u32, ever_connected: bool) -> SendPeerState {
+    if active_peers > 0 {
+        SendPeerState::Connected
+    } else if ever_connected {
+        SendPeerState::Finished
+    } else {
+        SendPeerState::Waiting
+    }
+}
+
 // ─── Public API ──────────────────────────────────────────────────
 
 /// Start sharing a file or directory over Iroh P2P.
@@ -145,6 +216,8 @@ pub async fn start_send(path: String, temp_dir: String, sink: StreamSink<SendPro
 pub fn stop_send() -> anyhow::Result<()> {
     let mut guard = ACTIVE_SEND.lock().unwrap();
     SEND_CANCEL.send_replace(());
+    ACTIVE_PEERS.store(0, Ordering::SeqCst);
+    PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
     if let Some(session) = guard.take() {
         info!(
             "[SEND] Stopping active send session, cleaning up {}",
@@ -298,7 +371,9 @@ async fn start_send_inner(
     );
 
     // 6. Set up the protocol router to serve blobs
-    let router = Router::builder(endpoint).accept(ALPN, blobs).spawn();
+    let router = Router::builder(endpoint)
+        .accept(ALPN, PeerWatch::new(blobs))
+        .spawn();
     info!("[SEND] Router spawned, waiting for relay online...");
 
     // 7. Wait for endpoint to come online (relay connection)
@@ -939,6 +1014,14 @@ mod tests {
     use std::sync::Arc;
 
     static TEST_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+
+    #[test]
+    fn test_peer_state_covers_waiting_connected_and_finished() {
+        assert_eq!(peer_state_from(0, false), SendPeerState::Waiting);
+        assert_eq!(peer_state_from(1, true), SendPeerState::Connected);
+        assert_eq!(peer_state_from(2, true), SendPeerState::Connected);
+        assert_eq!(peer_state_from(0, true), SendPeerState::Finished);
+    }
 
     struct TestSendReporter {
         events: Arc<Mutex<Vec<SendProgress>>>,

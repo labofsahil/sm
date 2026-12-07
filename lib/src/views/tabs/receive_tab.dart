@@ -19,6 +19,10 @@ class ReceiveTab extends StatelessWidget {
     this.receiveSpeed,
     this.elapsedTime,
     required this.receiveError,
+    this.receiveComplete = false,
+    this.receivedFiles,
+    this.receivedDestination = '',
+    this.onReceiveAnother,
     required this.onPickDestFolder,
     required this.onShowStorageInfo,
     required this.onStartDownloading,
@@ -33,6 +37,12 @@ class ReceiveTab extends StatelessWidget {
   final String? receiveSpeed;
   final String? elapsedTime;
   final String? receiveError;
+
+  /// True once a download has finished, so the outcome stays on screen.
+  final bool receiveComplete;
+  final BigInt? receivedFiles;
+  final String receivedDestination;
+  final VoidCallback? onReceiveAnother;
   final VoidCallback onPickDestFolder;
   final VoidCallback onShowStorageInfo;
   final VoidCallback onStartDownloading;
@@ -61,20 +71,101 @@ class ReceiveTab extends StatelessWidget {
         StepIntro(
           eyebrow: isReceiving
               ? 'Receive · Step 2 of 2'
+              : receiveComplete
+              ? 'Receive · Done'
               : 'Receive · Step 1 of 2',
           headline: isReceiving
               ? 'Saving the files to this phone.'
+              : receiveComplete
+              ? 'The files are on this phone.'
               : 'Paste the code the other phone shows.',
           body: isReceiving
               ? 'Leave the app open. Downloads are written straight into the '
                     'folder below.'
+              : receiveComplete
+              ? 'The transfer finished. Everything was written into the folder '
+                    'below and nothing else is running.'
               : 'The sender reads out or shows a share code. Paste it here, '
                     'pick a folder, and the files come across directly.',
         ),
         const SizedBox(height: AppSpace.xxl),
-        if (isReceiving) ..._active() else ..._form(context),
+        if (isReceiving)
+          ..._active()
+        else if (receiveComplete)
+          ..._done(context)
+        else
+          ..._form(context),
       ],
     );
+  }
+
+  List<Widget> _done(BuildContext context) {
+    final count = (receivedFiles ?? BigInt.zero).toInt();
+    final fileLabel = switch (count) {
+      0 => 'The files',
+      1 => '1 file',
+      _ => '$count files',
+    };
+    return [
+      PaperCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: AppColors.success.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    FLucideIcons.check,
+                    size: 19,
+                    color: AppColors.success,
+                  ),
+                ),
+                const SizedBox(width: AppSpace.md),
+                Expanded(
+                  child: Text('Transfer complete', style: AppText.title),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpace.md),
+            Text('$fileLabel saved to', style: AppText.body),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(
+                  FLucideIcons.folderOpen,
+                  size: 14,
+                  color: AppColors.muted,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: SelectableText(
+                    receivedDestination.isEmpty
+                        ? 'Download folder'
+                        : receivedDestination,
+                    maxLines: 2,
+                    style: AppText.small,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: AppSpace.lg),
+      SizedBox(
+        height: 52,
+        child: FButton(
+          onPress: onReceiveAnother,
+          child: const Text('Receive another'),
+        ),
+      ),
+    ];
   }
 
   List<Widget> _form(BuildContext context) {

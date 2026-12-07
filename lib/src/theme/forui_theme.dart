@@ -29,11 +29,7 @@ abstract final class AppForuiTheme {
       barrier: const Color(0x8C0A1A27),
     );
 
-    return FThemeData(
-      touch: true,
-      debugLabel: 'daylight-desk',
-      colors: colors,
-    );
+    return FThemeData(touch: true, debugLabel: 'daylight-desk', colors: colors);
   }
 }
 

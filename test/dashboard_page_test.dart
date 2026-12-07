@@ -70,6 +70,29 @@ void main() {
     await _dispose(tester);
   });
 
+  testWidgets('the header clears the system status bar', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        builder: (context, child) => AppShell(child: child ?? const SizedBox()),
+        home: const DashboardPage(),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.getTopLeft(find.text('Sendme')).dy, greaterThanOrEqualTo(24));
+    expect(tester.getTopLeft(find.text('Idle')).dy, greaterThanOrEqualTo(24));
+
+    await _dispose(tester);
+  });
+
   testWidgets('the app root boots into the dashboard', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
