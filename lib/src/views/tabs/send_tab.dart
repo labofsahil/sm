@@ -60,7 +60,9 @@ class SendTab extends StatelessWidget {
   String get _detail {
     if (folderStats != null) {
       final stats = folderStats!;
-      final files = stats.fileCount == 1 ? '1 file' : '${stats.fileCount} files';
+      final files = stats.fileCount == 1
+          ? '1 file'
+          : '${stats.fileCount} files';
       return '$files · ${StorageService.formatBytes(stats.totalBytes)}';
     }
     try {
@@ -256,21 +258,25 @@ class SendTab extends StatelessWidget {
       const SizedBox(height: AppSpace.xxl),
       const InfoNote(
         icon: FLucideIcons.wifi,
-        text: 'Both phones on the same Wi-Fi finish fastest. Nothing is '
+        text:
+            'Both phones on the same Wi-Fi finish fastest. Nothing is '
             'uploaded to a server.',
       ),
     ];
   }
 
   List<Widget> _active(BuildContext context) {
-    final ticket = sendTicket;
+    final ticket = sendTicket ?? '';
+    final hasTicket = ticket.isNotEmpty;
     final name = _name;
     return [
       ShareCodePlate(
-        ticket: ticket ?? 'Waiting for the share code…',
-        onCopy: () => onCopyTicket(ticket ?? ''),
-        onShare: () => onShareTicket(ticket ?? ''),
-        onQr: () => QrDialog.show(context, ticket: ticket ?? '', fileName: name),
+        ticket: hasTicket ? ticket : 'Waiting for the share code…',
+        onCopy: hasTicket ? () => onCopyTicket(ticket) : null,
+        onShare: hasTicket ? () => onShareTicket(ticket) : null,
+        onQr: hasTicket
+            ? () => QrDialog.show(context, ticket: ticket, fileName: name)
+            : null,
       ),
       const SizedBox(height: AppSpace.lg),
       PaperCard(
@@ -281,7 +287,9 @@ class SendTab extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    sendStatus.isEmpty ? 'Waiting for the other phone' : sendStatus,
+                    sendStatus.isEmpty
+                        ? 'Waiting for the other phone'
+                        : sendStatus,
                     style: AppText.bodyStrong,
                   ),
                 ),
@@ -333,7 +341,8 @@ class SendTab extends StatelessWidget {
       const SizedBox(height: AppSpace.xxl),
       const InfoNote(
         icon: FLucideIcons.lock,
-        text: 'The code works only while this screen is open. Closing it ends '
+        text:
+            'The code works only while this screen is open. Closing it ends '
             'the share.',
       ),
     ];
@@ -357,6 +366,7 @@ class _QuietAction extends StatelessWidget {
       button: true,
       label: label,
       excludeSemantics: true,
+      onTap: onPress,
       child: Material(
         color: const Color(0x00000000),
         borderRadius: BorderRadius.circular(AppRadius.control),

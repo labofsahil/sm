@@ -16,9 +16,12 @@ class ShareCodePlate extends StatelessWidget {
   });
 
   final String ticket;
-  final VoidCallback onCopy;
-  final VoidCallback onShare;
-  final VoidCallback onQr;
+
+  /// Null while the share code is still being prepared: the action is then
+  /// shown disabled instead of acting on an empty ticket.
+  final VoidCallback? onCopy;
+  final VoidCallback? onShare;
+  final VoidCallback? onQr;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +52,8 @@ class ShareCodePlate extends StatelessWidget {
           ),
           const SizedBox(height: AppSpace.md),
           Semantics(
-            label: 'Share code. ${ticket.length} characters. Use copy, share '
+            label:
+                'Share code. ${ticket.length} characters. Use copy, share '
                 'or the QR code to send it to the other phone.',
             excludeSemantics: true,
             child: Container(
@@ -63,7 +67,10 @@ class ShareCodePlate extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpace.lg),
-          Container(height: 1, color: AppColors.plateText.withValues(alpha: 0.12)),
+          Container(
+            height: 1,
+            color: AppColors.plateText.withValues(alpha: 0.12),
+          ),
           const SizedBox(height: AppSpace.lg),
           Row(
             children: [
@@ -139,55 +146,54 @@ class _PlateButton extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final VoidCallback onPress;
+  final VoidCallback? onPress;
   final bool primary;
 
   @override
   Widget build(BuildContext context) {
     final fg = primary ? const Color(0xFFFFFFFF) : AppColors.plateText;
+    final content = Material(
+      color: primary ? AppColors.accent : const Color(0x00000000),
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: InkWell(
+        onTap: onPress,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          height: 46,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: primary
+                ? null
+                : Border.all(
+                    color: AppColors.plateText.withValues(alpha: 0.22),
+                  ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: AppSpace.sm),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodyStrong.copyWith(color: fg, fontSize: 14),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
     return Semantics(
       button: true,
       label: label,
       excludeSemantics: true,
-      child: Material(
-        color: primary ? AppColors.accent : const Color(0x00000000),
-        borderRadius: BorderRadius.circular(AppRadius.control),
-        child: InkWell(
-          onTap: onPress,
-          borderRadius: BorderRadius.circular(AppRadius.control),
-          child: Container(
-            height: 46,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppRadius.control),
-              border: primary
-                  ? null
-                  : Border.all(
-                      color: AppColors.plateText.withValues(alpha: 0.22),
-                    ),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 16, color: fg),
-                const SizedBox(width: AppSpace.sm),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.bodyStrong.copyWith(
-                      color: fg,
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      onTap: onPress,
+      child: Opacity(opacity: onPress == null ? 0.45 : 1, child: content),
     );
   }
 }
@@ -201,7 +207,7 @@ class _PlateIconButton extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final VoidCallback onPress;
+  final VoidCallback? onPress;
 
   @override
   Widget build(BuildContext context) {
@@ -211,23 +217,27 @@ class _PlateIconButton extends StatelessWidget {
         button: true,
         label: label,
         excludeSemantics: true,
-        child: Material(
-          color: const Color(0x00000000),
-          borderRadius: BorderRadius.circular(AppRadius.control),
-          child: InkWell(
-            onTap: onPress,
+        onTap: onPress,
+        child: Opacity(
+          opacity: onPress == null ? 0.45 : 1,
+          child: Material(
+            color: const Color(0x00000000),
             borderRadius: BorderRadius.circular(AppRadius.control),
-            child: Container(
-              width: 46,
-              height: 46,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                border: Border.all(
-                  color: AppColors.plateText.withValues(alpha: 0.22),
+            child: InkWell(
+              onTap: onPress,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              child: Container(
+                width: 46,
+                height: 46,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(
+                    color: AppColors.plateText.withValues(alpha: 0.22),
+                  ),
                 ),
+                child: Icon(icon, size: 18, color: AppColors.plateText),
               ),
-              child: Icon(icon, size: 18, color: AppColors.plateText),
             ),
           ),
         ),

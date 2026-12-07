@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sendme/src/services/storage_service.dart';
@@ -137,5 +138,38 @@ void main() {
     await tester.tap(find.text('Copy code'));
     await tester.pump();
     expect(copied, ['blob1qd4x9sharecode']);
+  });
+
+  testWidgets('share actions stay disabled until a ticket exists', (
+    tester,
+  ) async {
+    final copied = <String>[];
+    final semantics = tester.ensureSemantics();
+
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/storage/emulated/0/Download/Photos',
+        stats: const FolderStats(fileCount: 3, totalBytes: 2048),
+        isSending: true,
+        onCopy: copied.add,
+      ),
+    );
+
+    expect(find.text('Waiting for the share code…'), findsOneWidget);
+    for (final label in ['Copy code', 'Share code', 'Show QR code']) {
+      final node = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(
+        node.getSemanticsData().hasAction(SemanticsAction.tap),
+        isFalse,
+        reason: label,
+      );
+    }
+
+    await tester.tap(find.text('Copy code'), warnIfMissed: false);
+    await tester.pump();
+    expect(copied, isEmpty);
+    expect(find.text('Stop sharing'), findsOneWidget);
+    semantics.dispose();
   });
 }

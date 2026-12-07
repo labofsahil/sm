@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -129,6 +130,31 @@ void main() {
     expect(find.text('35%'), findsOneWidget);
     expect(find.text('1.2 MB/s'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
+    expect(find.textContaining('until the transfer finishes'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the receive actions can be activated by a screen reader', (
+    tester,
+  ) async {
+    final ticket = TextEditingController();
+    addTearDown(ticket.dispose);
+    final semantics = tester.ensureSemantics();
+
+    await _pumpTab(tester, _tab(ticket: ticket));
+
+    for (final label in [
+      'Change folder',
+      'Paste code',
+      'Storage and permissions',
+    ]) {
+      final node = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(
+        node.getSemanticsData().hasAction(SemanticsAction.tap),
+        isTrue,
+        reason: label,
+      );
+    }
+    semantics.dispose();
   });
 }

@@ -40,6 +40,7 @@ class ReceiveTab extends StatelessWidget {
 
   Future<void> _pasteTicket(BuildContext context) async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!context.mounted) return;
     final text = data?.text?.trim();
     if (text == null || text.isEmpty) return;
     HapticFeedback.selectionClick();
@@ -58,7 +59,9 @@ class ReceiveTab extends StatelessWidget {
       ),
       children: [
         StepIntro(
-          eyebrow: isReceiving ? 'Receive · Step 2 of 2' : 'Receive · Step 1 of 2',
+          eyebrow: isReceiving
+              ? 'Receive · Step 2 of 2'
+              : 'Receive · Step 1 of 2',
           headline: isReceiving
               ? 'Saving the files to this phone.'
               : 'Paste the code the other phone shows.',
@@ -81,9 +84,7 @@ class ReceiveTab extends StatelessWidget {
         builder: (context, value, _) {
           final hasText = value.text.trim().isNotEmpty;
           return FTextField(
-            control: FTextFieldControl.managed(
-              controller: ticketController,
-            ),
+            control: FTextFieldControl.managed(controller: ticketController),
             label: const Text('Share code'),
             hint: 'nodeticket1…',
             description: const Text(
@@ -148,7 +149,8 @@ class ReceiveTab extends StatelessWidget {
       const SizedBox(height: AppSpace.xxl),
       const InfoNote(
         icon: FLucideIcons.lock,
-        text: 'The code proves the sender is who they say. Files never touch a '
+        text:
+            'The code proves the sender is who they say. Files never touch a '
             'server on the way.',
       ),
     ];
@@ -182,15 +184,9 @@ class ReceiveTab extends StatelessWidget {
             const SizedBox(height: AppSpace.lg),
             Row(
               children: [
-                _Stat(
-                  label: 'Speed',
-                  value: receiveSpeed ?? '—',
-                ),
+                _Stat(label: 'Speed', value: receiveSpeed ?? '—'),
                 const SizedBox(width: AppSpace.xxl),
-                _Stat(
-                  label: 'Elapsed',
-                  value: elapsedTime ?? '0s',
-                ),
+                _Stat(label: 'Elapsed', value: elapsedTime ?? '0s'),
               ],
             ),
             const SizedBox(height: AppSpace.lg),
@@ -229,8 +225,9 @@ class ReceiveTab extends StatelessWidget {
       const SizedBox(height: AppSpace.xxl),
       const InfoNote(
         icon: FLucideIcons.wifi,
-        text: 'Keep both phones on the same network and this screen open until '
-            'the count reaches 100%.',
+        text:
+            'Keep both phones on the same network and this screen open until '
+            'the transfer finishes.',
       ),
     ];
   }
@@ -247,10 +244,13 @@ class _Stat extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label.toUpperCase(), style: AppText.eyebrow.copyWith(
-          color: AppColors.muted,
-          letterSpacing: 0.8,
-        )),
+        Text(
+          label.toUpperCase(),
+          style: AppText.eyebrow.copyWith(
+            color: AppColors.muted,
+            letterSpacing: 0.8,
+          ),
+        ),
         const SizedBox(height: 2),
         Text(value, style: AppText.numeric.copyWith(color: AppColors.ink)),
       ],
@@ -277,6 +277,7 @@ class _FieldAction extends StatelessWidget {
         button: true,
         label: label,
         excludeSemantics: true,
+        onTap: onPress,
         child: InkWell(
           onTap: onPress,
           borderRadius: BorderRadius.circular(AppRadius.control),
@@ -308,6 +309,7 @@ class _TextAction extends StatelessWidget {
       button: true,
       label: label,
       excludeSemantics: true,
+      onTap: onPress,
       child: Material(
         color: const Color(0x00000000),
         borderRadius: BorderRadius.circular(AppRadius.control),
