@@ -189,25 +189,27 @@ class _LogsTabState extends State<LogsTab> {
                 border: Border.all(color: AppColors.border),
               ),
               child: visible.isEmpty
-                  ? EmptyState(
-                      icon: FLucideIcons.terminal,
-                      title: total == 0 ? 'No logs yet' : 'Nothing matches',
-                      body: total == 0
-                          ? 'Run a transfer and the events land here, newest '
-                                'last.'
-                          : 'No line matches this filter and search. Clear the '
-                                'search or pick ALL.',
-                      action: total == 0
-                          ? null
-                          : FButton(
-                              onPress: () => setState(() {
-                                _selectedLevel = LogLevelFilter.all;
-                                _search.clear();
-                              }),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.sm,
-                              child: const Text('Show all'),
-                            ),
+                  ? SingleChildScrollView(
+                      child: EmptyState(
+                        icon: FLucideIcons.terminal,
+                        title: total == 0 ? 'No logs yet' : 'Nothing matches',
+                        body: total == 0
+                            ? 'Run a transfer and the events land here, newest '
+                                  'last.'
+                            : 'No line matches this filter and search. Clear the '
+                                  'search or pick ALL.',
+                        action: total == 0
+                            ? null
+                            : FButton(
+                                onPress: () => setState(() {
+                                  _selectedLevel = LogLevelFilter.all;
+                                  _search.clear();
+                                }),
+                                variant: FButtonVariant.outline,
+                                size: FButtonSizeVariant.sm,
+                                child: const Text('Show all'),
+                              ),
+                      ),
                     )
                   : Scrollbar(
                       controller: widget.scrollController,
@@ -215,11 +217,10 @@ class _LogsTabState extends State<LogsTab> {
                         controller: widget.scrollController,
                         padding: const EdgeInsets.all(AppSpace.md),
                         itemCount: visible.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(height: 6),
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
                         itemBuilder: (context, index) {
                           final line = visible[index];
-                          return Text(
+                          return SelectableText(
                             line,
                             style: AppText.logLine.copyWith(
                               color: _lineColor(line),
@@ -254,6 +255,7 @@ class _FilterChip extends StatelessWidget {
       selected: selected,
       label: '$label filter',
       excludeSemantics: true,
+      onTap: onPress,
       child: Material(
         color: selected ? AppColors.accent : AppColors.bg,
         borderRadius: BorderRadius.circular(AppRadius.pill),

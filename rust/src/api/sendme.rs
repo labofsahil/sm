@@ -6,11 +6,13 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use iroh::protocol::Router;
+use iroh::endpoint::Connection;
+use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::Endpoint;
 use iroh::RelayMode;
 use iroh_blobs::api::blobs::{AddPathOptions, AddProgressItem, ImportMode};
@@ -46,6 +48,17 @@ pub enum SendProgress {
     Sharing { ticket: String },
     /// A fatal error occurred during the send workflow.
     Failed { error: String },
+}
+
+/// Whether the other phone has joined an active send session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendPeerState {
+    /// No phone has connected yet; the share code is being waited on.
+    Waiting,
+    /// At least one phone is connected and pulling the files from this device.
+    Connected,
+    /// A phone connected, took the files and left; the code still serves new phones.
+    Finished,
 }
 
 /// Progress events emitted during the receive (download) lifecycle.
@@ -128,6 +141,80 @@ static SEND_CANCEL: Lazy<watch::Sender<()>> = Lazy::new(|| watch::channel(()).0)
 
 static ACTIVE_RECEIVE: Lazy<Mutex<Option<ReceiveSession>>> = Lazy::new(|| Mutex::new(None));
 
+/// Peers currently connected to the active send session.
+static ACTIVE_PEERS: AtomicU32 = AtomicU32::new(0);
+/// Set once a peer has joined, so the UI can tell "waiting" from "finished".
+static PEER_EVER_CONNECTED: AtomicBool = AtomicBool::new(false);
+
+/// Wraps the blob-serving protocol so a peer joining or leaving the session is
+/// visible to the rest of the app instead of only to iroh's own tracing.
+#[derive(Debug, Clone)]
+struct PeerWatch<H> {
+    inner: Arc<H>,
+}
+
+impl<H> PeerWatch<H> {
+    fn new(inner: H) -> Self {
+        Self {
+            inner: Arc::new(inner),
+        }
+    }
+}
+
+impl<H: ProtocolHandler> ProtocolHandler for PeerWatch<H> {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let peers = ACTIVE_PEERS.fetch_add(1, Ordering::SeqCst) + 1;
+        PEER_EVER_CONNECTED.store(true, Ordering::SeqCst);
+        info!("[SEND] Peer connected, active peers: {}", peers);
+        // `accept` returns once the connection is closed, whichever way it
+        // ended, so this only says the peer has left — not that it kept the
+        // files.
+        let result = self.inner.accept(connection).await;
+        let remaining = record_peer_left();
+        info!("[SEND] Peer connection closed, active peers: {}", remaining);
+        result
+    }
+
+    async fn shutdown(&self) {
+        self.inner.shutdown().await;
+    }
+}
+
+/// Drops one connected peer and returns the new count.
+///
+/// Connections can end at the same time, so the count is moved with a
+/// compare-and-swap loop: a load/store pair lets two handlers both write
+/// `count - 1` and leaves the count one too high.
+fn record_peer_left() -> u32 {
+    let mut active = ACTIVE_PEERS.load(Ordering::SeqCst);
+    loop {
+        let next = active.saturating_sub(1);
+        match ACTIVE_PEERS.compare_exchange_weak(active, next, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return next,
+            Err(current) => active = current,
+        }
+    }
+}
+
+/// Whether the other phone has joined the send session that is running now.
+#[flutter_rust_bridge::frb(sync)]
+pub fn send_peer_state() -> SendPeerState {
+    peer_state_from(
+        ACTIVE_PEERS.load(Ordering::SeqCst),
+        PEER_EVER_CONNECTED.load(Ordering::SeqCst),
+    )
+}
+
+fn peer_state_from(active_peers: u32, ever_connected: bool) -> SendPeerState {
+    if active_peers > 0 {
+        SendPeerState::Connected
+    } else if ever_connected {
+        SendPeerState::Finished
+    } else {
+        SendPeerState::Waiting
+    }
+}
+
 // ─── Public API ──────────────────────────────────────────────────
 
 /// Start sharing a file or directory over Iroh P2P.
@@ -145,6 +232,8 @@ pub async fn start_send(path: String, temp_dir: String, sink: StreamSink<SendPro
 pub fn stop_send() -> anyhow::Result<()> {
     let mut guard = ACTIVE_SEND.lock().unwrap();
     SEND_CANCEL.send_replace(());
+    ACTIVE_PEERS.store(0, Ordering::SeqCst);
+    PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
     if let Some(session) = guard.take() {
         info!(
             "[SEND] Stopping active send session, cleaning up {}",
@@ -298,7 +387,9 @@ async fn start_send_inner(
     );
 
     // 6. Set up the protocol router to serve blobs
-    let router = Router::builder(endpoint).accept(ALPN, blobs).spawn();
+    let router = Router::builder(endpoint)
+        .accept(ALPN, PeerWatch::new(blobs))
+        .spawn();
     info!("[SEND] Router spawned, waiting for relay online...");
 
     // 7. Wait for endpoint to come online (relay connection)
@@ -557,13 +648,19 @@ async fn start_receive_inner(
 
         info!("[RECV] Exporting to: {}", destination_dir_str);
         let total_files = collection.len() as u64;
-        let (exported_paths, payload_size) =
-            export_with_progress(&db, collection, &destination_dir_str, reporter)
-                .await
-                .map_err(|e| {
-                    error!("[RECV] Export failed: {}", e);
-                    e
-                })?;
+        let export_total = payload_size;
+        let (exported_paths, payload_size) = export_with_progress(
+            &db,
+            collection,
+            &destination_dir_str,
+            export_total,
+            reporter,
+        )
+        .await
+        .map_err(|e| {
+            error!("[RECV] Export failed: {}", e);
+            e
+        })?;
 
         info!(
             "[RECV] Export complete! total_files={}, payload_size={}",
@@ -767,12 +864,16 @@ async fn export_with_progress(
     db: &FsStore,
     collection: Collection,
     destination_dir: &str,
+    expected_total: u64,
     reporter: &impl ReceiveProgressReporter,
 ) -> anyhow::Result<(Vec<String>, u64)> {
     tokio::fs::create_dir_all(destination_dir).await?;
     let root = tokio::fs::canonicalize(destination_dir).await?;
     let mut exported_paths = Vec::new();
     let mut total_bytes = 0u64;
+    // Progress is reported against the whole collection, not per file: a
+    // per-file fraction would hit 100% after the first file of a folder.
+    let mut exported_so_far = 0u64;
 
     for (name, hash) in collection.iter() {
         let target = get_export_path(&root, name)?;
@@ -804,8 +905,8 @@ async fn export_with_progress(
         let mut pending = PendingExport(Some(target.clone()));
         reporter.report(ReceiveProgress::Exporting {
             file_name: name.clone(),
-            bytes_exported: 0,
-            bytes_total: 0,
+            bytes_exported: exported_so_far,
+            bytes_total: expected_total,
         });
         let mut reader = db.reader(*hash);
         let copied = tokio::io::copy(&mut reader, &mut output).await?;
@@ -814,10 +915,11 @@ async fn export_with_progress(
         drop(output);
         pending.0 = None;
         total_bytes = sum_sizes([total_bytes, copied].into_iter())?;
+        exported_so_far = sum_sizes([exported_so_far, copied].into_iter())?;
         reporter.report(ReceiveProgress::Exporting {
             file_name: name.clone(),
-            bytes_exported: copied,
-            bytes_total: copied,
+            bytes_exported: exported_so_far,
+            bytes_total: expected_total.max(exported_so_far),
         });
         exported_paths.push(target.to_string_lossy().to_string());
     }
@@ -939,6 +1041,14 @@ mod tests {
     use std::sync::Arc;
 
     static TEST_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+
+    #[test]
+    fn test_peer_state_covers_waiting_connected_and_finished() {
+        assert_eq!(peer_state_from(0, false), SendPeerState::Waiting);
+        assert_eq!(peer_state_from(1, true), SendPeerState::Connected);
+        assert_eq!(peer_state_from(2, true), SendPeerState::Connected);
+        assert_eq!(peer_state_from(0, true), SendPeerState::Finished);
+    }
 
     struct TestSendReporter {
         events: Arc<Mutex<Vec<SendProgress>>>,
@@ -1370,7 +1480,7 @@ mod tests {
         let collection: Collection = [("file.txt".to_string(), tag.hash)].into_iter().collect();
         tokio::fs::write(dest.join("file.txt"), b"existing").await?;
         assert!(
-            export_with_progress(&db, collection, dest.to_str().unwrap(), &reporter)
+            export_with_progress(&db, collection, dest.to_str().unwrap(), 0, &reporter)
                 .await
                 .is_err()
         );
@@ -1379,7 +1489,7 @@ mod tests {
             .into_iter()
             .collect();
         assert!(
-            export_with_progress(&db, missing, dest.to_str().unwrap(), &reporter)
+            export_with_progress(&db, missing, dest.to_str().unwrap(), 0, &reporter)
                 .await
                 .is_err()
         );
@@ -1413,13 +1523,82 @@ mod tests {
         ] {
             let collection = [(name.to_string(), tag.hash)].into_iter().collect();
             assert!(
-                export_with_progress(&db, collection, dest.to_str().unwrap(), &reporter)
+                export_with_progress(&db, collection, dest.to_str().unwrap(), 0, &reporter)
                     .await
                     .is_err(),
                 "{name}"
             );
         }
         assert_eq!(std::fs::read_dir(&outside)?.count(), 0);
+        db.shutdown().await?;
+        tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_peer_count_stays_at_zero_and_reaches_finished() {
+        // Regression: two connections ending together both wrote `count - 1`,
+        // leaving the count at 1 so the UI never left "Connected".
+        ACTIVE_PEERS.store(2, Ordering::SeqCst);
+        assert_eq!(
+            peer_state_from(ACTIVE_PEERS.load(Ordering::SeqCst), true),
+            SendPeerState::Connected
+        );
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(record_peer_left);
+            }
+        });
+        assert_eq!(ACTIVE_PEERS.load(Ordering::SeqCst), 0);
+        assert_eq!(peer_state_from(0, true), SendPeerState::Finished);
+
+        // Further departures cannot push the count below zero.
+        assert_eq!(record_peer_left(), 0);
+        ACTIVE_PEERS.store(0, Ordering::SeqCst);
+        PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
+    }
+
+    #[tokio::test]
+    async fn test_export_reports_cumulative_progress() -> anyhow::Result<()> {
+        // Regression: each file reported its own 0..n range, so a folder hit
+        // 100% after the first file and fell back to 0 for the next one.
+        let base = std::env::temp_dir().join(format!("sendme-progress-{}", rand::random::<u64>()));
+        let db = FsStore::load(base.join("store")).await?;
+        let dest = base.join("dest");
+        tokio::fs::create_dir_all(&dest).await?;
+        let first = b"first file";
+        let second = b"second file body";
+        let total = (first.len() + second.len()) as u64;
+        let a = db.add_slice(first).await?;
+        let b = db.add_slice(second).await?;
+        let reporter = TestReceiveReporter {
+            events: Arc::new(Mutex::new(Vec::new())),
+        };
+        let collection: Collection = [("a.txt".to_string(), a.hash), ("b.txt".to_string(), b.hash)]
+            .into_iter()
+            .collect();
+
+        let (paths, copied) =
+            export_with_progress(&db, collection, dest.to_str().unwrap(), total, &reporter).await?;
+
+        assert_eq!(paths.len(), 2);
+        assert_eq!(copied, total);
+        let reported: Vec<u64> = reporter
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                ReceiveProgress::Exporting { bytes_exported, .. } => Some(*bytes_exported),
+                _ => None,
+            })
+            .collect();
+        assert!(!reported.is_empty());
+        assert!(
+            reported.windows(2).all(|pair| pair[0] <= pair[1]),
+            "export progress went backwards: {reported:?}"
+        );
+        assert_eq!(reported.last().copied(), Some(total));
         db.shutdown().await?;
         tokio::fs::remove_dir_all(base).await?;
         Ok(())

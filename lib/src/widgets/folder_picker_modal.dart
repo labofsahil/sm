@@ -558,6 +558,7 @@ class _ShortcutChip extends StatelessWidget {
       selected: selected,
       label: '$label shortcut',
       excludeSemantics: true,
+      onTap: onPress,
       child: Material(
         color: selected ? AppColors.accent : AppColors.bg,
         borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -617,9 +618,7 @@ class _EntryRow extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                isDir
-                    ? Icons.folder_rounded
-                    : Icons.insert_drive_file_outlined,
+                isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
                 color: isDir ? AppColors.accent : AppColors.faint,
                 size: 20,
               ),

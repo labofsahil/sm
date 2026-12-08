@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sendme/src/theme/app_theme.dart';
@@ -131,5 +132,26 @@ void main() {
 
     expect(find.text('4 of 4 lines'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('log lines are selectable so a line can be copied', (
+    tester,
+  ) async {
+    await _pumpLogs(tester, _logs(3), 360);
+
+    expect(find.byType(SelectableText), findsNWidgets(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the level filter chip can be activated by a screen reader', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+
+    await _pumpLogs(tester, _logs(2), 360);
+
+    final node = tester.getSemantics(find.bySemanticsLabel('ERROR filter'));
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    semantics.dispose();
   });
 }
