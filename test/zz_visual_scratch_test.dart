@@ -7,11 +7,21 @@ import 'package:sendme/src/views/dashboard_page.dart';
 import 'package:sendme/src/views/tabs/receive_tab.dart';
 import 'package:sendme/src/widgets/common/code_plate.dart';
 
+/// Rendered screenshots of the flows reported as broken on device: the header
+/// under the status bar, the finished download and the live share plate.
+/// Regenerate with `flutter test --update-goldens test/zz_visual_scratch_test.dart`.
 Widget _app(Widget home) => MaterialApp(
   theme: AppTheme.light,
   builder: (context, child) => AppShell(child: child ?? const SizedBox()),
   home: home,
 );
+
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 300));
+  // Unmount so periodic timers (log polling) are cancelled before the test
+  // finishes.
+  await tester.pumpWidget(const SizedBox());
+}
 
 void main() {
   testWidgets('dashboard with a status bar', (tester) async {
@@ -25,8 +35,9 @@ void main() {
 
     await expectLater(
       find.byType(DashboardPage),
-      matchesGoldenFile(Uri.file('/tmp/shots/dashboard.png')),
+      matchesGoldenFile('goldens/dashboard.png'),
     );
+    await _settle(tester);
   });
 
   testWidgets('receive done', (tester) async {
@@ -64,8 +75,9 @@ void main() {
 
     await expectLater(
       find.byType(ReceiveTab),
-      matchesGoldenFile(Uri.file('/tmp/shots/receive_done.png')),
+      matchesGoldenFile('goldens/receive_done.png'),
     );
+    await _settle(tester);
   });
 
   testWidgets('plate connected', (tester) async {
@@ -94,7 +106,8 @@ void main() {
 
     await expectLater(
       find.byType(ShareCodePlate),
-      matchesGoldenFile(Uri.file('/tmp/shots/plate.png')),
+      matchesGoldenFile('goldens/plate.png'),
     );
+    await _settle(tester);
   });
 }

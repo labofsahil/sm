@@ -231,7 +231,9 @@ class TransferController extends ChangeNotifier {
       _peerState = state;
       _sendStatus = switch (state) {
         SendPeerState.connected => 'Sending to the other phone…',
-        SendPeerState.finished => 'Sent — the other phone has the files',
+        // The serving side cannot tell a finished download from a cancelled
+        // one, so this stays neutral instead of promising the files arrived.
+        SendPeerState.finished => 'The other phone left the session',
         SendPeerState.waiting => 'Waiting for the other phone to connect',
       };
       notifyListeners();

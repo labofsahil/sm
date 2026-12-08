@@ -131,10 +131,12 @@ class _LiveMarker extends StatelessWidget {
         const Color(0xFF3DD68C),
         const Color(0xFF8FE3B8),
       ),
+      // Neutral, not green: a closed connection does not prove the other
+      // phone kept the files.
       SendPeerState.finished => (
-        'Sent',
-        const Color(0xFF3DD68C),
-        const Color(0xFF8FE3B8),
+        'Ended',
+        const Color(0xFF8C9AA8),
+        const Color(0xFFC3CCD6),
       ),
     };
     return Semantics(

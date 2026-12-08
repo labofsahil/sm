@@ -149,7 +149,7 @@ void main() {
     for (final (state, label) in [
       (SendPeerState.waiting, 'Waiting'),
       (SendPeerState.connected, 'Sending'),
-      (SendPeerState.finished, 'Sent'),
+      (SendPeerState.finished, 'Ended'),
     ]) {
       await _pumpTab(
         tester,

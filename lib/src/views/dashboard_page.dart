@@ -253,7 +253,7 @@ class _DashboardPageState extends State<DashboardPage> {
     if (_transfer.isSending) {
       return switch (_transfer.peerState) {
         SendPeerState.connected => ('Sending', StatusTone.live),
-        SendPeerState.finished => ('Sent', StatusTone.live),
+        SendPeerState.finished => ('Ended', StatusTone.idle),
         SendPeerState.waiting => ('Sharing', StatusTone.live),
       };
     }
