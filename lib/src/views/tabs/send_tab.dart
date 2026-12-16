@@ -16,6 +16,7 @@ class SendTab extends StatelessWidget {
   const SendTab({
     super.key,
     required this.sendPath,
+    this.fileSizeBytes,
     required this.folderStats,
     required this.isSending,
     required this.isImporting,
@@ -34,6 +35,7 @@ class SendTab extends StatelessWidget {
   });
 
   final String? sendPath;
+  final int? fileSizeBytes;
   final FolderStats? folderStats;
   final bool isSending;
   final bool isImporting;
@@ -67,6 +69,9 @@ class SendTab extends StatelessWidget {
           ? '1 file'
           : '${stats.fileCount} files';
       return '$files · ${StorageService.formatBytes(stats.totalBytes)}';
+    }
+    if (fileSizeBytes != null) {
+      return StorageService.formatBytes(fileSizeBytes);
     }
     try {
       final length = File(sendPath!).lengthSync();
@@ -227,7 +232,7 @@ class SendTab extends StatelessWidget {
                   _QuietAction(
                     icon: FLucideIcons.refreshCw,
                     label: 'Change',
-                    onPress: onPickFile,
+                    onPress: folderStats != null ? onPickFolder : onPickFile,
                   ),
                   const SizedBox(width: AppSpace.xs),
                   _QuietAction(
@@ -315,8 +320,10 @@ class SendTab extends StatelessWidget {
               const SizedBox(height: AppSpace.md),
               Row(
                 children: [
-                  const Icon(
-                    FLucideIcons.fileText,
+                  Icon(
+                    folderStats != null
+                        ? FLucideIcons.folder
+                        : FLucideIcons.fileText,
                     size: 14,
                     color: AppColors.muted,
                   ),

@@ -34,6 +34,7 @@ class _FolderPickerModalState extends State<FolderPickerModal>
   String? _errorMessage;
   bool _hasPermission = true;
 
+  final Map<String, Future<FileStat>> _statFutures = {};
   final List<Map<String, String>> _shortcuts = [];
 
   @override
@@ -97,6 +98,11 @@ class _FolderPickerModalState extends State<FolderPickerModal>
     }
 
     String startPath = widget.initialPath ?? '';
+    if (startPath.isNotEmpty &&
+        !await Directory(startPath).exists() &&
+        await File(startPath).exists()) {
+      startPath = File(startPath).parent.path;
+    }
     if (startPath.isEmpty || !await Directory(startPath).exists()) {
       if (Platform.isAndroid &&
           await Directory('/storage/emulated/0/Download').exists()) {
@@ -122,6 +128,7 @@ class _FolderPickerModalState extends State<FolderPickerModal>
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _statFutures.clear();
     });
 
     try {
@@ -460,7 +467,10 @@ class _FolderPickerModalState extends State<FolderPickerModal>
                                 size: 18,
                               )
                             : FutureBuilder<FileStat>(
-                                future: entity.stat(),
+                                future: _statFutures.putIfAbsent(
+                                  entity.path,
+                                  entity.stat,
+                                ),
                                 builder: (context, snapshot) {
                                   if (!snapshot.hasData) {
                                     return const SizedBox.shrink();

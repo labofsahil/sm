@@ -210,7 +210,7 @@ class ReceiveTab extends StatelessWidget {
       FTextField(
         control: FTextFieldControl.managed(controller: destController),
         label: const Text('Save to'),
-        description: const Text('Files are saved in a new subfolder here.'),
+        description: const Text('Received files and folders are saved here.'),
         keyboardType: TextInputType.text,
         readOnly: true,
         clearable: (_) => false,

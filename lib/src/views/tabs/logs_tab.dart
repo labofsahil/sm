@@ -36,20 +36,32 @@ class _LogsTabState extends State<LogsTab> {
     super.dispose();
   }
 
-  bool _matchesLevel(String line) {
-    final lower = line.toLowerCase();
-    return switch (_selectedLevel) {
-      LogLevelFilter.all => true,
-      LogLevelFilter.error =>
-        lower.contains('[error]') || lower.contains('error'),
-      LogLevelFilter.warn =>
-        lower.contains('[warn]') ||
-            lower.contains('warning') ||
-            lower.contains('warn'),
-      LogLevelFilter.info => lower.contains('[info]') || lower.contains('info'),
-      LogLevelFilter.debug =>
-        lower.contains('[debug]') || lower.contains('debug'),
+  static final RegExp _bracketedLevel = RegExp(
+    r'\[(ERROR|WARN(?:ING)?|INFO|DEBUG|TRACE)\]',
+    caseSensitive: false,
+  );
+  static final RegExp _wordLevel = RegExp(
+    r'(?:^|\s)(ERROR|WARN(?:ING)?|INFO|DEBUG|TRACE)(?=\s|:|$)',
+    caseSensitive: false,
+  );
+
+  LogLevelFilter? _levelOf(String line) {
+    final match =
+        _bracketedLevel.firstMatch(line) ?? _wordLevel.firstMatch(line);
+    if (match == null) return null;
+    final token = match.group(1)!.toUpperCase();
+    return switch (token) {
+      'ERROR' => LogLevelFilter.error,
+      'WARN' || 'WARNING' => LogLevelFilter.warn,
+      'INFO' => LogLevelFilter.info,
+      'DEBUG' || 'TRACE' => LogLevelFilter.debug,
+      _ => null,
     };
+  }
+
+  bool _matchesLevel(String line) {
+    if (_selectedLevel == LogLevelFilter.all) return true;
+    return _levelOf(line) == _selectedLevel;
   }
 
   List<String> get _visible {
@@ -61,17 +73,12 @@ class _LogsTabState extends State<LogsTab> {
   }
 
   Color _lineColor(String line) {
-    final lower = line.toLowerCase();
-    if (lower.contains('[error]') || lower.contains('error')) {
-      return AppColors.danger;
-    }
-    if (lower.contains('[warn]') || lower.contains('warn')) {
-      return AppColors.warning;
-    }
-    if (lower.contains('[debug]') || lower.contains('debug')) {
-      return AppColors.muted;
-    }
-    return AppColors.text;
+    return switch (_levelOf(line)) {
+      LogLevelFilter.error => AppColors.danger,
+      LogLevelFilter.warn => AppColors.warning,
+      LogLevelFilter.debug => AppColors.muted,
+      LogLevelFilter.info || LogLevelFilter.all || null => AppColors.text,
+    };
   }
 
   @override
@@ -99,11 +106,13 @@ class _LogsTabState extends State<LogsTab> {
                   icon: FLucideIcons.copy,
                   label: 'Copy logs',
                   onPress: widget.onCopyLogs,
+                  enabled: total > 0,
                 ),
                 QuietIconAction(
                   icon: FLucideIcons.trash2,
                   label: 'Clear logs',
                   onPress: widget.onClearLogs,
+                  enabled: total > 0,
                 ),
               ],
             ),

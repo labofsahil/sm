@@ -35,7 +35,9 @@ class TransferController extends ChangeNotifier {
 
   // Send state
   int _sendGeneration = 0;
+  int _sendSelectionGeneration = 0;
   String? _sendPath;
+  int? _sendFileSizeBytes;
   FolderStats? _folderStats;
   bool _isSending = false;
   bool _isImporting = false;
@@ -49,6 +51,7 @@ class TransferController extends ChangeNotifier {
 
   // Receive state
   int _receiveGeneration = 0;
+  bool _startingReceive = false;
   final TextEditingController ticketController = TextEditingController();
   final TextEditingController destController = TextEditingController();
   bool _isReceiving = false;
@@ -72,6 +75,7 @@ class TransferController extends ChangeNotifier {
 
   // Send getters
   String? get sendPath => _sendPath;
+  int? get sendFileSizeBytes => _sendFileSizeBytes;
   FolderStats? get folderStats => _folderStats;
   bool get isSending => _isSending;
   bool get isImporting => _isImporting;
@@ -97,19 +101,38 @@ class TransferController extends ChangeNotifier {
   BigInt get receivedFiles => _receivedFiles;
   String get receivedDestination => _receivedDestination;
 
-  /// Sets a picked send file selection.
+  /// Sets a picked send file selection and loads its byte size asynchronously.
   void selectSendFile(String path) {
     if (_disposed) return;
+    final selectionGeneration = ++_sendSelectionGeneration;
     _sendPath = path;
+    _sendFileSizeBytes = null;
     _folderStats = null;
     _sendError = null;
     notifyListeners();
+    unawaited(_resolveSendFileSize(path, selectionGeneration));
+  }
+
+  Future<void> _resolveSendFileSize(
+    String path,
+    int selectionGeneration,
+  ) async {
+    try {
+      final length = await File(path).length();
+      if (_disposed || selectionGeneration != _sendSelectionGeneration) return;
+      _sendFileSizeBytes = length;
+      notifyListeners();
+    } catch (_) {
+      // File may be virtual or temporarily unreadable; SendTab falls back cleanly.
+    }
   }
 
   /// Sets a picked send folder selection with its inspected stats.
   void selectSendFolder(String path, FolderStats stats) {
     if (_disposed) return;
+    _sendSelectionGeneration++;
     _sendPath = path;
+    _sendFileSizeBytes = null;
     _folderStats = stats;
     _sendError = null;
     notifyListeners();
@@ -117,7 +140,9 @@ class TransferController extends ChangeNotifier {
 
   void clearSendSelection() {
     if (_disposed) return;
+    _sendSelectionGeneration++;
     _sendPath = null;
+    _sendFileSizeBytes = null;
     _folderStats = null;
     _sendError = null;
     notifyListeners();
@@ -201,6 +226,17 @@ class TransferController extends ChangeNotifier {
           _sendError = e.toString();
           _sendStatus = 'Error: $e';
           notifyListeners();
+        },
+        onDone: () {
+          if (_disposed || generation != _sendGeneration) return;
+          if (_isSending && _sendTicket == null) {
+            _isSending = false;
+            _isImporting = false;
+            _stopPeerPolling();
+            _sendError ??= 'Share setup ended unexpectedly.';
+            _sendStatus = 'Failed: $_sendError';
+            notifyListeners();
+          }
         },
       );
     } catch (e) {
@@ -286,142 +322,158 @@ class TransferController extends ChangeNotifier {
   }
 
   Future<void> startDownloading() async {
-    if (_isReceiving) return;
-    final watched = _receiveGeneration;
-    await initializeDestination();
-    if (_disposed || watched != _receiveGeneration) return;
-    if (_isReceiving) return;
-    final ticketStr = ticketController.text.trim();
-    if (ticketStr.isEmpty) {
-      _receiveError =
-          'Paste the share ticket you were sent, then start the download.';
-      notifyListeners();
-      return;
-    }
-    final dest = destController.text.trim();
-    if (dest.isEmpty) {
-      _receiveError = 'Choose a folder to save the download into.';
-      notifyListeners();
-      onDestinationRequired?.call();
-      return;
-    }
-
-    if (dest == '/' || dest.startsWith('/sys') || dest.startsWith('/proc')) {
-      _receiveError =
-          'Cannot save to root or system directories. Please choose a valid writable folder.';
-      notifyListeners();
-      return;
-    }
-
-    _isReceiving = true;
-    final generation = ++_receiveGeneration;
-    _receiveStatus = 'Connecting...';
-    _receiveProgress = 0.0;
-    _receiveError = null;
-    _receiveComplete = false;
-    notifyListeners();
-
-    _startMetricsTimer();
-
+    if (_isReceiving || _startingReceive) return;
+    _startingReceive = true;
     try {
-      final destDir = Directory(dest);
-      if (!await destDir.exists()) {
-        await destDir.create(recursive: true);
+      final watched = _receiveGeneration;
+      await initializeDestination();
+      if (_disposed || watched != _receiveGeneration) return;
+      if (_isReceiving) return;
+      final ticketStr = ticketController.text.trim();
+      if (ticketStr.isEmpty) {
+        _receiveError =
+            'Paste the share ticket you were sent, then start the download.';
+        notifyListeners();
+        return;
       }
-      final temp = await getTemporaryDirectory();
-      if (_disposed || generation != _receiveGeneration) return;
-      // At most one live receive subscription: drop a previous one first.
-      await _receiveSub?.cancel();
-      if (_disposed || generation != _receiveGeneration) return;
-      _receiveSub =
-          startReceive(
-            ticketStr: ticketStr,
-            tempDir: temp.path,
-            destinationDir: dest,
-          ).listen(
-            (progress) {
-              if (_disposed || generation != _receiveGeneration) return;
-              progress.when(
-                connecting: () {
-                  _receiveStatus = 'Connecting to peer...';
-                  notifyListeners();
-                },
-                connected: () {
-                  _receiveStatus = 'Connected. Handshaking...';
-                  notifyListeners();
-                },
-                retrievingMetadata: () {
-                  _receiveStatus = 'Retrieving metadata...';
-                  notifyListeners();
-                },
-                downloading: (bytesDownloaded, totalBytes, percentage) {
-                  _updateReceiveSpeed(bytesDownloaded);
-                  _receiveStatus =
-                      'Downloading: ${StorageService.formatBytes(bytesDownloaded)} / ${StorageService.formatBytes(totalBytes)}';
-                  _receiveProgress = receiveBarProgress(
-                    downloaded: percentage / 100.0,
-                  );
-                  notifyListeners();
-                },
-                downloadDone: (totalBytes) {
-                  _receiveProgress = receiveBarProgress(downloaded: 1);
-                  _receiveStatus = 'Download complete. Writing the files...';
-                  _receiveSpeed = null;
-                  notifyListeners();
-                },
-                exporting: (fileName, bytesExported, bytesTotal) {
-                  _receiveProgress = receiveBarProgress(
-                    exported: bytesTotal > BigInt.zero
-                        ? bytesExported.toDouble() / bytesTotal.toDouble()
-                        : 0,
-                  );
-                  _receiveStatus = fileName.isEmpty
-                      ? 'Writing the files to this phone...'
-                      : 'Writing $fileName';
-                  notifyListeners();
-                },
-                finished: (totalFiles, totalBytes, exportedPaths) {
-                  _stopMetricsTimer();
-                  if (exportedPaths.isNotEmpty) {
-                    unawaited(StorageService.scanFiles(exportedPaths));
-                  }
-                  _isReceiving = false;
-                  _receiveStatus = 'Success! Saved to $dest';
-                  _receiveComplete = true;
-                  _receivedFiles = totalFiles;
-                  _receivedDestination = dest;
-                  _receiveProgress = 1.0;
-                  _receiveSpeed = null;
-                  notifyListeners();
-                },
-                failed: (error) {
-                  _stopMetricsTimer();
-                  _isReceiving = false;
-                  _receiveError = error;
-                  _receiveStatus = 'Failed: $error';
-                  _receiveSpeed = null;
-                  notifyListeners();
-                },
-              );
-            },
-            onError: (Object e) {
-              if (_disposed || generation != _receiveGeneration) return;
-              _stopMetricsTimer();
-              _isReceiving = false;
-              _receiveError = e.toString();
-              _receiveStatus = 'Error: $e';
-              _receiveSpeed = null;
-              notifyListeners();
-            },
-          );
-    } catch (e) {
-      if (_disposed || generation != _receiveGeneration) return;
-      _stopMetricsTimer();
-      _isReceiving = false;
-      _receiveError = e.toString();
-      _receiveStatus = 'Error: $e';
-      _receiveSpeed = null;
+      final dest = destController.text.trim();
+      if (dest.isEmpty) {
+        _receiveError = 'Choose a folder to save the download into.';
+        notifyListeners();
+        onDestinationRequired?.call();
+        return;
+      }
+
+      if (dest == '/' || dest.startsWith('/sys') || dest.startsWith('/proc')) {
+        _receiveError =
+            'Cannot save to root or system directories. Please choose a valid writable folder.';
+        notifyListeners();
+        return;
+      }
+
+      _isReceiving = true;
+      final generation = ++_receiveGeneration;
+      _receiveStatus = 'Connecting...';
+      _receiveProgress = 0.0;
+      _receiveError = null;
+      _receiveComplete = false;
       notifyListeners();
+
+      _startMetricsTimer();
+
+      try {
+        final destDir = Directory(dest);
+        if (!await destDir.exists()) {
+          await destDir.create(recursive: true);
+        }
+        final temp = await getTemporaryDirectory();
+        if (_disposed || generation != _receiveGeneration) return;
+        // At most one live receive subscription: drop a previous one first.
+        await _receiveSub?.cancel();
+        if (_disposed || generation != _receiveGeneration) return;
+        _receiveSub =
+            startReceive(
+              ticketStr: ticketStr,
+              tempDir: temp.path,
+              destinationDir: dest,
+            ).listen(
+              (progress) {
+                if (_disposed || generation != _receiveGeneration) return;
+                progress.when(
+                  connecting: () {
+                    _receiveStatus = 'Connecting to peer...';
+                    notifyListeners();
+                  },
+                  connected: () {
+                    _receiveStatus = 'Connected. Handshaking...';
+                    notifyListeners();
+                  },
+                  retrievingMetadata: () {
+                    _receiveStatus = 'Retrieving metadata...';
+                    notifyListeners();
+                  },
+                  downloading: (bytesDownloaded, totalBytes, percentage) {
+                    _updateReceiveSpeed(bytesDownloaded);
+                    _receiveStatus =
+                        'Downloading: ${StorageService.formatBytes(bytesDownloaded)} / ${StorageService.formatBytes(totalBytes)}';
+                    _receiveProgress = receiveBarProgress(
+                      downloaded: percentage / 100.0,
+                    );
+                    notifyListeners();
+                  },
+                  downloadDone: (totalBytes) {
+                    _receiveProgress = receiveBarProgress(downloaded: 1);
+                    _receiveStatus = 'Download complete. Writing the files...';
+                    _receiveSpeed = null;
+                    notifyListeners();
+                  },
+                  exporting: (fileName, bytesExported, bytesTotal) {
+                    _receiveProgress = receiveBarProgress(
+                      exported: bytesTotal > BigInt.zero
+                          ? bytesExported.toDouble() / bytesTotal.toDouble()
+                          : 0,
+                    );
+                    _receiveStatus = fileName.isEmpty
+                        ? 'Writing the files to this phone...'
+                        : 'Writing $fileName';
+                    notifyListeners();
+                  },
+                  finished: (totalFiles, totalBytes, exportedPaths) {
+                    _stopMetricsTimer();
+                    if (exportedPaths.isNotEmpty) {
+                      unawaited(StorageService.scanFiles(exportedPaths));
+                    }
+                    _isReceiving = false;
+                    _receiveStatus = 'Success! Saved to $dest';
+                    _receiveComplete = true;
+                    _receivedFiles = totalFiles;
+                    _receivedDestination = dest;
+                    _receiveProgress = 1.0;
+                    _receiveSpeed = null;
+                    notifyListeners();
+                  },
+                  failed: (error) {
+                    _stopMetricsTimer();
+                    _isReceiving = false;
+                    _receiveError = error;
+                    _receiveStatus = 'Failed: $error';
+                    _receiveSpeed = null;
+                    notifyListeners();
+                  },
+                );
+              },
+              onError: (Object e) {
+                if (_disposed || generation != _receiveGeneration) return;
+                _stopMetricsTimer();
+                _isReceiving = false;
+                _receiveError = e.toString();
+                _receiveStatus = 'Error: $e';
+                _receiveSpeed = null;
+                notifyListeners();
+              },
+              onDone: () {
+                if (_disposed || generation != _receiveGeneration) return;
+                if (_isReceiving) {
+                  _stopMetricsTimer();
+                  _isReceiving = false;
+                  _receiveSpeed = null;
+                  _receiveError ??= 'Download ended unexpectedly.';
+                  _receiveStatus = 'Failed: $_receiveError';
+                  notifyListeners();
+                }
+              },
+            );
+      } catch (e) {
+        if (_disposed || generation != _receiveGeneration) return;
+        _stopMetricsTimer();
+        _isReceiving = false;
+        _receiveError = e.toString();
+        _receiveStatus = 'Error: $e';
+        _receiveSpeed = null;
+        notifyListeners();
+      }
+    } finally {
+      _startingReceive = false;
     }
   }
 
@@ -463,8 +515,7 @@ class TransferController extends ChangeNotifier {
       final bytesDiff = bytesDownloaded - _lastDownloadedBytes;
       if (bytesDiff >= BigInt.zero && msDiff > 0) {
         final bytesPerSec = bytesDiff.toDouble() / (msDiff / 1000.0);
-        final mbPerSec = bytesPerSec / (1024.0 * 1024.0);
-        _receiveSpeed = '${mbPerSec.toStringAsFixed(1)} MB/s';
+        _receiveSpeed = formatTransferSpeed(bytesPerSec);
       }
       _lastSpeedCalcTime = now;
       _lastDownloadedBytes = bytesDownloaded;
@@ -476,7 +527,7 @@ class TransferController extends ChangeNotifier {
     _receiveStartTime = DateTime.now();
     _lastSpeedCalcTime = DateTime.now();
     _lastDownloadedBytes = BigInt.zero;
-    _receiveSpeed = '0 MB/s';
+    _receiveSpeed = '0 B/s';
     _elapsedTime = '00:00';
 
     _metricsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -543,4 +594,16 @@ double receiveBarProgress({double? downloaded, double? exported}) {
   }
   final done = (exported ?? 0.0).clamp(0.0, 1.0);
   return _downloadShareOfReceiveBar + done * (1 - _downloadShareOfReceiveBar);
+}
+
+/// Formats a transfer rate in bytes per second into a compact readable string.
+String formatTransferSpeed(double bytesPerSecond) {
+  if (!bytesPerSecond.isFinite || bytesPerSecond <= 0) return '0 B/s';
+  if (bytesPerSecond < 1024) {
+    return '${bytesPerSecond.round()} B/s';
+  }
+  if (bytesPerSecond < 1024 * 1024) {
+    return '${(bytesPerSecond / 1024).toStringAsFixed(0)} KB/s';
+  }
+  return '${(bytesPerSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s';
 }

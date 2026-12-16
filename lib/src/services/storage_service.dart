@@ -160,10 +160,10 @@ class StorageService {
     try {
       final dir = Directory(folderPath);
       if (await dir.exists()) {
-        await for (final entity in dir.list(
-          recursive: true,
-          followLinks: false,
-        )) {
+        await for (final entity
+            in dir
+                .list(recursive: true, followLinks: false)
+                .handleError((Object _) {})) {
           if (entity is File) {
             count++;
             try {

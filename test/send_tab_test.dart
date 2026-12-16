@@ -1,5 +1,6 @@
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sendme/src/rust/api/sendme.dart';
 import 'package:sendme/src/services/storage_service.dart';
@@ -11,12 +12,15 @@ import 'support/test_fonts.dart';
 
 Widget _tab({
   String? sendPath,
+  int? fileSizeBytes,
   FolderStats? stats,
   String? error,
   bool isSending = false,
   String? ticket,
   double progress = 0,
   void Function(String)? onCopy,
+  VoidCallback? onPickFile,
+  VoidCallback? onPickFolder,
   SendPeerState peerState = SendPeerState.waiting,
   String? status,
 }) {
@@ -26,6 +30,7 @@ Widget _tab({
     home: Scaffold(
       body: SendTab(
         sendPath: sendPath,
+        fileSizeBytes: fileSizeBytes,
         folderStats: stats,
         isImporting: false,
         isSending: isSending,
@@ -34,8 +39,8 @@ Widget _tab({
         sendProgress: progress,
         sendError: error,
         peerState: peerState,
-        onPickFile: () {},
-        onPickFolder: () {},
+        onPickFile: onPickFile ?? () {},
+        onPickFolder: onPickFolder ?? () {},
         onClearSelection: () {},
         onStartSharing: () {},
         onStopSharing: () {},
@@ -222,5 +227,55 @@ void main() {
     expect(copied, isEmpty);
     expect(find.text('Stop sharing'), findsOneWidget);
     semantics.dispose();
+  });
+
+  testWidgets('change action routes to folder or file picker matching type', (
+    tester,
+  ) async {
+    var filePicks = 0;
+    var folderPicks = 0;
+
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/storage/emulated/0/Download/Photos',
+        stats: const FolderStats(fileCount: 2, totalBytes: 512),
+        onPickFile: () => filePicks++,
+        onPickFolder: () => folderPicks++,
+      ),
+    );
+    await tester.tap(find.text('Change'));
+    await tester.pump();
+    expect(folderPicks, 1);
+    expect(filePicks, 0);
+
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/nonexistent/archive.zip',
+        fileSizeBytes: 2048,
+        onPickFile: () => filePicks++,
+        onPickFolder: () => folderPicks++,
+      ),
+    );
+    expect(find.text('2.00 KB'), findsOneWidget);
+    await tester.tap(find.text('Change'));
+    await tester.pump();
+    expect(filePicks, 1);
+  });
+
+  testWidgets('active folder share displays a folder icon', (tester) async {
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/storage/emulated/0/Download/Photos',
+        stats: const FolderStats(fileCount: 2, totalBytes: 512),
+        isSending: true,
+        ticket: 'blob1qd4x9sharecode',
+        progress: 1,
+      ),
+    );
+
+    expect(find.byIcon(FLucideIcons.folder), findsOneWidget);
   });
 }

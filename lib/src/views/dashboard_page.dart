@@ -34,6 +34,7 @@ class _DashboardPageState extends State<DashboardPage> {
   late final LogController _logs;
   late final TransferController _transfer;
   final ScrollController _logsScrollController = ScrollController();
+  bool _pickingPath = false;
 
   @override
   void initState() {
@@ -48,10 +49,11 @@ class _DashboardPageState extends State<DashboardPage> {
 
   void _scrollLogsToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_logsScrollController.hasClients) {
-        _logsScrollController.jumpTo(
-          _logsScrollController.position.maxScrollExtent,
-        );
+      if (!_logsScrollController.hasClients) return;
+      final position = _logsScrollController.position;
+      // Do not yank the viewport back down if the user scrolled up to read.
+      if (position.extentAfter <= 48) {
+        _logsScrollController.jumpTo(position.maxScrollExtent);
       }
     });
   }
@@ -66,6 +68,8 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _pickSendFile() async {
+    if (_pickingPath) return;
+    _pickingPath = true;
     try {
       final file = await FilePicker.pickFile();
       final path = file?.path;
@@ -74,10 +78,14 @@ class _DashboardPageState extends State<DashboardPage> {
       }
     } catch (e) {
       _transfer.reportSendError('Could not open that file: $e');
+    } finally {
+      _pickingPath = false;
     }
   }
 
   Future<void> _pickSendFolder() async {
+    if (_pickingPath) return;
+    _pickingPath = true;
     try {
       if (Platform.isAndroid) {
         final hasPermission = await StorageService.checkStoragePermission();
@@ -109,10 +117,14 @@ class _DashboardPageState extends State<DashboardPage> {
       }
     } catch (e) {
       _transfer.reportSendError('Could not read that folder: $e');
+    } finally {
+      _pickingPath = false;
     }
   }
 
   Future<void> _pickDestFolder() async {
+    if (_pickingPath) return;
+    _pickingPath = true;
     try {
       final selectedPath = await FolderPickerModal.show(
         context,
@@ -132,6 +144,8 @@ class _DashboardPageState extends State<DashboardPage> {
       if (mounted) {
         AppToast.warn(context, 'Could not open the folder list: $e');
       }
+    } finally {
+      _pickingPath = false;
     }
   }
 
@@ -224,13 +238,13 @@ class _DashboardPageState extends State<DashboardPage> {
   void _copyLogsToClipboard() {
     final logs = _logs.logs;
     if (logs.isEmpty) return;
-    Clipboard.setData(ClipboardData(text: logs.join('\n')));
+    unawaited(Clipboard.setData(ClipboardData(text: logs.join('\n'))));
     AppToast.confirm(context, 'Logs copied');
   }
 
   void _copyTicket(String text) {
     if (text.isEmpty) return;
-    Clipboard.setData(ClipboardData(text: text));
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
     AppToast.confirm(context, 'Share code copied');
   }
 
@@ -267,7 +281,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_transfer, _logs]),
+      listenable: _transfer,
       builder: (context, _) {
         final (statusLabel, tone) = _status;
         return SafeArea(
@@ -283,6 +297,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   child: _TabViewport(
                     child: SendTab(
                       sendPath: _transfer.sendPath,
+                      fileSizeBytes: _transfer.sendFileSizeBytes,
                       folderStats: _transfer.folderStats,
                       isSending: _transfer.isSending,
                       isImporting: _transfer.isImporting,
@@ -327,11 +342,14 @@ class _DashboardPageState extends State<DashboardPage> {
                 FTabEntry(
                   label: const Text('Logs'),
                   child: _TabViewport(
-                    child: LogsTab(
-                      logs: _logs.logs,
-                      scrollController: _logsScrollController,
-                      onCopyLogs: _copyLogsToClipboard,
-                      onClearLogs: _clearLogs,
+                    child: ListenableBuilder(
+                      listenable: _logs,
+                      builder: (context, _) => LogsTab(
+                        logs: _logs.logs,
+                        scrollController: _logsScrollController,
+                        onCopyLogs: _copyLogsToClipboard,
+                        onClearLogs: _clearLogs,
+                      ),
                     ),
                   ),
                 ),

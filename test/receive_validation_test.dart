@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sendme/src/state/transfer_controller.dart';
 
@@ -70,4 +73,55 @@ void main() {
     expect(receiveBarProgress(downloaded: 1.4), closeTo(0.9, 1e-9));
     expect(receiveBarProgress(exported: 2), closeTo(1.0, 1e-9));
   });
+
+  test('formatTransferSpeed formats B/s, KB/s, and MB/s cleanly', () {
+    expect(formatTransferSpeed(0), '0 B/s');
+    expect(formatTransferSpeed(-5), '0 B/s');
+    expect(formatTransferSpeed(double.nan), '0 B/s');
+    expect(formatTransferSpeed(512), '512 B/s');
+    expect(formatTransferSpeed(256 * 1024), '256 KB/s');
+    expect(formatTransferSpeed(2.5 * 1024 * 1024), '2.5 MB/s');
+  });
+
+  test(
+    'concurrent startDownloading calls while resolving destination are coalesced',
+    () async {
+      final completer = Completer<String?>();
+      var prompted = 0;
+      final transfer = TransferController(
+        resolveDefaultDestination: () => completer.future,
+      )..onDestinationRequired = () => prompted++;
+      addTearDown(transfer.dispose);
+
+      transfer.ticketController.text = 'blobabc';
+      final first = transfer.startDownloading();
+      final second = transfer.startDownloading();
+      completer.complete(null);
+      await Future.wait([first, second]);
+
+      expect(prompted, 1);
+      expect(transfer.isReceiving, isFalse);
+    },
+  );
+
+  test(
+    'selectSendFile resolves file size asynchronously and clears cleanly',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('sendme-size-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/sample.bin')
+        ..writeAsBytesSync(List.filled(1234, 1));
+
+      final transfer = _controller();
+      addTearDown(transfer.dispose);
+
+      transfer.selectSendFile(file.path);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(transfer.sendFileSizeBytes, 1234);
+
+      transfer.clearSendSelection();
+      expect(transfer.sendFileSizeBytes, isNull);
+      expect(transfer.sendPath, isNull);
+    },
+  );
 }

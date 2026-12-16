@@ -154,4 +154,41 @@ void main() {
     expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     semantics.dispose();
   });
+
+  testWidgets('info lines containing the word error stay out of ERROR filter', (
+    tester,
+  ) async {
+    final logs = [
+      '[INFO][iroh] connection closed without error',
+      '[ERROR][rust_lib_sendme] bind failed',
+    ];
+    await _pumpLogs(tester, logs, 360);
+
+    await tester.tap(find.text('ERROR'));
+    await tester.pump();
+
+    expect(find.text('1 of 2 lines'), findsOneWidget);
+    expect(find.text('[ERROR][rust_lib_sendme] bind failed'), findsOneWidget);
+    expect(
+      find.text('[INFO][iroh] connection closed without error'),
+      findsNothing,
+    );
+  });
+
+  testWidgets('copy and clear actions are disabled when logs are empty', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await _pumpLogs(tester, const [], 360);
+
+    for (final label in ['Copy logs', 'Clear logs']) {
+      final node = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(
+        node.getSemanticsData().hasAction(SemanticsAction.tap),
+        isFalse,
+        reason: label,
+      );
+    }
+    semantics.dispose();
+  });
 }

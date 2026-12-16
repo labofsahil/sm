@@ -6,7 +6,7 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -137,9 +137,29 @@ struct ReceiveSession {
 static ACTIVE_SEND: Lazy<Mutex<Option<SendSession>>> = Lazy::new(|| Mutex::new(None));
 static SEND_START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static RECEIVE_START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static SEND_CANCEL: Lazy<watch::Sender<()>> = Lazy::new(|| watch::channel(()).0);
+static SEND_CANCEL: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::channel(0).0);
+static SEND_SEQ: AtomicU64 = AtomicU64::new(0);
+static SEND_CANCELLED_UP_TO: AtomicU64 = AtomicU64::new(0);
 
 static ACTIVE_RECEIVE: Lazy<Mutex<Option<ReceiveSession>>> = Lazy::new(|| Mutex::new(None));
+static RECEIVE_CANCEL: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::channel(0).0);
+static RECV_SEQ: AtomicU64 = AtomicU64::new(0);
+static RECV_CANCELLED_UP_TO: AtomicU64 = AtomicU64::new(0);
+
+fn is_cancelled(rx: &watch::Receiver<u64>, seq: u64) -> bool {
+    *rx.borrow() >= seq
+}
+
+async fn wait_cancelled(rx: &mut watch::Receiver<u64>, seq: u64) {
+    loop {
+        if *rx.borrow_and_update() >= seq {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
 
 /// Peers currently connected to the active send session.
 static ACTIVE_PEERS: AtomicU32 = AtomicU32::new(0);
@@ -230,11 +250,27 @@ pub async fn start_send(path: String, temp_dir: String, sink: StreamSink<SendPro
 
 /// Stop an active send session, shutdown the router, and reclaim temporary blob storage.
 pub fn stop_send() -> anyhow::Result<()> {
-    let mut guard = ACTIVE_SEND.lock().unwrap();
-    SEND_CANCEL.send_replace(());
-    ACTIVE_PEERS.store(0, Ordering::SeqCst);
-    PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
-    if let Some(session) = guard.take() {
+    stop_send_up_to(SEND_SEQ.load(Ordering::SeqCst));
+    Ok(())
+}
+
+fn stop_send_up_to(up_to_seq: u64) {
+    let session = {
+        let mut guard = ACTIVE_SEND.lock().unwrap();
+        SEND_CANCELLED_UP_TO.fetch_max(up_to_seq, Ordering::SeqCst);
+        SEND_CANCEL.send_if_modified(|cur| {
+            if up_to_seq > *cur {
+                *cur = up_to_seq;
+                true
+            } else {
+                false
+            }
+        });
+        ACTIVE_PEERS.store(0, Ordering::SeqCst);
+        PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
+        guard.take()
+    };
+    if let Some(session) = session {
         info!(
             "[SEND] Stopping active send session, cleaning up {}",
             session.blobs_data_dir.display()
@@ -259,7 +295,6 @@ pub fn stop_send() -> anyhow::Result<()> {
             });
         }
     }
-    Ok(())
 }
 
 /// Start receiving (downloading) data using a Sendme ticket string.
@@ -280,12 +315,28 @@ pub async fn start_receive(
 
 /// Cancel an active receive session and abort in-flight transfers.
 pub fn cancel_receive() -> anyhow::Result<()> {
-    let mut guard = ACTIVE_RECEIVE.lock().unwrap();
-    if let Some(session) = guard.take() {
+    cancel_receive_up_to(RECV_SEQ.load(Ordering::SeqCst));
+    Ok(())
+}
+
+fn cancel_receive_up_to(up_to_seq: u64) {
+    let session = {
+        let mut guard = ACTIVE_RECEIVE.lock().unwrap();
+        RECV_CANCELLED_UP_TO.fetch_max(up_to_seq, Ordering::SeqCst);
+        RECEIVE_CANCEL.send_if_modified(|cur| {
+            if up_to_seq > *cur {
+                *cur = up_to_seq;
+                true
+            } else {
+                false
+            }
+        });
+        guard.take()
+    };
+    if let Some(session) = session {
         info!("[RECV] Cancelling active receive session");
         let _ = session.cancel_tx.send(());
     }
-    Ok(())
 }
 
 // ─── Send Implementation ─────────────────────────────────────────
@@ -297,12 +348,22 @@ async fn start_send_inner(
 ) -> anyhow::Result<()> {
     info!("[SEND] start_send_inner called: path={}", path_str);
 
+    // Cancel any earlier active or queued send before waiting on the start lock
+    // so a replacement share does not block behind an earlier 30s relay wait.
+    let seq = SEND_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    stop_send_up_to(seq - 1);
     let _start_guard = SEND_START_LOCK.lock().await;
-    // 1. Clean up any existing send session
-    let _ = stop_send();
     let mut cancelled = SEND_CANCEL.subscribe();
+    if is_cancelled(&cancelled, seq) || SEND_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
+        anyhow::bail!("Send operation cancelled by user");
+    }
+    stop_send_up_to(seq - 1);
 
     reporter.report(SendProgress::StartingEndpoint);
+
+    if is_cancelled(&cancelled, seq) || SEND_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
+        anyhow::bail!("Send operation cancelled by user");
+    }
 
     // 2. Validate input path
     anyhow::ensure!(!path_str.is_empty(), "Target path cannot be empty");
@@ -318,20 +379,23 @@ async fn start_send_inner(
     let secret_key = iroh::SecretKey::generate();
     info!("[SEND] Generated secret key, binding endpoint...");
 
-    let endpoint = match Endpoint::builder(iroh::endpoint::presets::N0)
+    let bind_fut = Endpoint::builder(iroh::endpoint::presets::N0)
         .alpns(vec![ALPN.to_vec()])
         .secret_key(secret_key)
         .relay_mode(RelayMode::Default)
-        .bind()
-        .await
-    {
-        Ok(ep) => {
-            info!("[SEND] Endpoint bound. ID: {}", ep.id());
-            ep
-        }
-        Err(e) => {
-            error!("[SEND] Failed to bind endpoint: {}", e);
-            return Err(e.into());
+        .bind();
+    let endpoint = tokio::select! {
+        biased;
+        _ = wait_cancelled(&mut cancelled, seq) => anyhow::bail!("Send operation cancelled by user"),
+        res = bind_fut => match res {
+            Ok(ep) => {
+                info!("[SEND] Endpoint bound. ID: {}", ep.id());
+                ep
+            }
+            Err(e) => {
+                error!("[SEND] Failed to bind endpoint: {}", e);
+                return Err(e.into());
+            }
         }
     };
 
@@ -351,13 +415,21 @@ async fn start_send_inner(
     }
     info!("[SEND] Blob store dir: {}", blobs_data_dir.display());
 
-    let store = match FsStore::load(&blobs_data_dir).await {
-        Ok(s) => s,
-        Err(e) => {
-            error!("[SEND] FsStore::load failed: {}", e);
+    let store = tokio::select! {
+        biased;
+        _ = wait_cancelled(&mut cancelled, seq) => {
             endpoint.close().await;
             let _ = tokio::fs::remove_dir_all(&blobs_data_dir).await;
-            return Err(e.into());
+            anyhow::bail!("Send operation cancelled by user");
+        }
+        res = FsStore::load(&blobs_data_dir) => match res {
+            Ok(s) => s,
+            Err(e) => {
+                error!("[SEND] FsStore::load failed: {}", e);
+                endpoint.close().await;
+                let _ = tokio::fs::remove_dir_all(&blobs_data_dir).await;
+                return Err(e.into());
+            }
         }
     };
 
@@ -367,7 +439,7 @@ async fn start_send_inner(
     info!("[SEND] Importing path: {}", path.display());
     let imported = tokio::select! {
         biased;
-        _ = cancelled.changed() => Err(anyhow::anyhow!("Send operation cancelled by user")),
+        _ = wait_cancelled(&mut cancelled, seq) => Err(anyhow::anyhow!("Send operation cancelled by user")),
         result = import_with_progress(path, &store, reporter) => result,
     };
     let (temp_tag, size, _collection) = match imported {
@@ -396,7 +468,7 @@ async fn start_send_inner(
     let ep = router.endpoint().clone();
     let online = tokio::select! {
         biased;
-        _ = cancelled.changed() => {
+        _ = wait_cancelled(&mut cancelled, seq) => {
             let _ = router.shutdown().await;
             drop(temp_tag);
             let _ = tokio::fs::remove_dir_all(&blobs_data_dir).await;
@@ -427,7 +499,7 @@ async fn start_send_inner(
     // publish a new session after stop_send has returned.
     let cancelled_before_activation = {
         let mut active = ACTIVE_SEND.lock().unwrap();
-        if cancelled.has_changed().unwrap_or(true) {
+        if is_cancelled(&cancelled, seq) || SEND_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
             Some(session)
         } else {
             *active = Some(session);
@@ -459,11 +531,20 @@ async fn start_receive_inner(
 
     // Cancellation precedes serialization so replacement requests interrupt the
     // previous transfer, but cannot race its store teardown or session clearing.
-    let _ = cancel_receive();
+    let seq = RECV_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    cancel_receive_up_to(seq - 1);
     let _start_guard = RECEIVE_START_LOCK.lock().await;
+    let mut cancelled = RECEIVE_CANCEL.subscribe();
+    if is_cancelled(&cancelled, seq) || RECV_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
+        reporter.report(ReceiveProgress::Failed {
+            error: "Receive operation cancelled by user".to_string(),
+        });
+        return Ok(());
+    }
 
-    // 2. Parse the ticket
-    let ticket = BlobTicket::from_str(&ticket_str).map_err(|e| {
+    // 2. Parse the ticket (ignoring line wraps/spaces from messaging apps)
+    let cleaned_ticket: String = ticket_str.split_whitespace().collect();
+    let ticket = BlobTicket::from_str(&cleaned_ticket).map_err(|e| {
         error!("[RECV] Invalid ticket: {}", e);
         e
     })?;
@@ -485,7 +566,16 @@ async fn start_receive_inner(
 
     // 3. Create a cancellation channel and register session
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
-    *ACTIVE_RECEIVE.lock().unwrap() = Some(ReceiveSession { cancel_tx });
+    {
+        let mut guard = ACTIVE_RECEIVE.lock().unwrap();
+        if RECV_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
+            reporter.report(ReceiveProgress::Failed {
+                error: "Receive operation cancelled by user".to_string(),
+            });
+            return Ok(());
+        }
+        *guard = Some(ReceiveSession { cancel_tx });
+    }
 
     reporter.report(ReceiveProgress::Connecting);
 
@@ -505,12 +595,29 @@ async fn start_receive_inner(
         builder = builder.address_lookup(iroh::address_lookup::DnsAddressLookup::n0_dns());
     }
 
-    let endpoint = match builder.bind().await {
-        Ok(ep) => ep,
-        Err(e) => {
-            error!("[RECV] Endpoint bind failed: {}", e);
+    let endpoint = tokio::select! {
+        biased;
+        _ = &mut cancel_rx => {
             *ACTIVE_RECEIVE.lock().unwrap() = None;
-            return Err(e.into());
+            reporter.report(ReceiveProgress::Failed {
+                error: "Receive operation cancelled by user".to_string(),
+            });
+            return Ok(());
+        }
+        _ = wait_cancelled(&mut cancelled, seq) => {
+            *ACTIVE_RECEIVE.lock().unwrap() = None;
+            reporter.report(ReceiveProgress::Failed {
+                error: "Receive operation cancelled by user".to_string(),
+            });
+            return Ok(());
+        }
+        res = builder.bind() => match res {
+            Ok(ep) => ep,
+            Err(e) => {
+                error!("[RECV] Endpoint bind failed: {}", e);
+                *ACTIVE_RECEIVE.lock().unwrap() = None;
+                return Err(e.into());
+            }
         }
     };
     info!("[RECV] Receiver endpoint bound. ID: {}", endpoint.id());
@@ -530,14 +637,35 @@ async fn start_receive_inner(
     }
     info!("[RECV] Blob store dir: {}", iroh_data_dir.display());
 
-    let db = match FsStore::load(&iroh_data_dir).await {
-        Ok(store) => store,
-        Err(e) => {
-            error!("[RECV] FsStore::load failed: {}", e);
+    let db = tokio::select! {
+        biased;
+        _ = &mut cancel_rx => {
             endpoint.close().await;
             let _ = tokio::fs::remove_dir_all(&iroh_data_dir).await;
             *ACTIVE_RECEIVE.lock().unwrap() = None;
-            return Err(e.into());
+            reporter.report(ReceiveProgress::Failed {
+                error: "Receive operation cancelled by user".to_string(),
+            });
+            return Ok(());
+        }
+        _ = wait_cancelled(&mut cancelled, seq) => {
+            endpoint.close().await;
+            let _ = tokio::fs::remove_dir_all(&iroh_data_dir).await;
+            *ACTIVE_RECEIVE.lock().unwrap() = None;
+            reporter.report(ReceiveProgress::Failed {
+                error: "Receive operation cancelled by user".to_string(),
+            });
+            return Ok(());
+        }
+        res = FsStore::load(&iroh_data_dir) => match res {
+            Ok(store) => store,
+            Err(e) => {
+                error!("[RECV] FsStore::load failed: {}", e);
+                endpoint.close().await;
+                let _ = tokio::fs::remove_dir_all(&iroh_data_dir).await;
+                *ACTIVE_RECEIVE.lock().unwrap() = None;
+                return Err(e.into());
+            }
         }
     };
     let db_clone = db.clone();
@@ -676,6 +804,11 @@ async fn start_receive_inner(
             endpoint.close().await;
             Err(anyhow::anyhow!("Receive operation cancelled by user"))
         }
+        _ = wait_cancelled(&mut cancelled, seq) => {
+            warn!("[RECV] Cancelled by user");
+            endpoint.close().await;
+            Err(anyhow::anyhow!("Receive operation cancelled by user"))
+        }
         res = receive_fut => {
             endpoint.close().await;
             res
@@ -739,18 +872,20 @@ async fn import_with_progress(
     let root = path.parent().unwrap_or_else(|| Path::new("/"));
     info!("[SEND] base root for relative paths: {}", root.display());
 
-    // Collect all files to import
+    // Collect all files to import along with their sizes for cumulative progress.
     let mut files = Vec::new();
     let mut walk_error = None;
     if is_file {
         let relative = path.strip_prefix(root)?;
         let name = canonicalized_path_to_string(relative, true)?;
+        let size = tokio::fs::metadata(&path).await?.len();
         info!(
-            "[SEND] Single file to import: name='{}', path='{}'",
+            "[SEND] Single file to import: name='{}', path='{}', size={}",
             name,
-            path.display()
+            path.display(),
+            size
         );
-        files.push((name, path.clone()));
+        files.push((name, path.clone(), size));
     } else {
         info!("[SEND] Walking directory: {}", path.display());
         for entry in walkdir::WalkDir::new(&path).follow_links(false) {
@@ -763,10 +898,11 @@ async fn import_with_progress(
                         entry_is_file
                     );
                     if entry_is_file {
+                        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
                         let p = e.into_path();
                         let relative = p.strip_prefix(root)?;
                         let name = canonicalized_path_to_string(relative, true)?;
-                        files.push((name, p));
+                        files.push((name, p, size));
                     }
                 }
                 Err(err) => {
@@ -794,9 +930,13 @@ async fn import_with_progress(
         path.display()
     );
 
-    let mut names_and_tags = Vec::new();
+    let mut total_expected_bytes = sum_sizes(files.iter().map(|(_, _, sz)| *sz))?;
+    let progress_step = (total_expected_bytes / 100).max(256 * 1024);
+    let mut imported_so_far = 0u64;
+    let mut last_reported = 0u64;
+    let mut names_and_tags = Vec::with_capacity(files.len());
 
-    for (name, file_path) in files.into_iter() {
+    for (name, file_path, expected_size) in files.into_iter() {
         let import = db.add_path_with_opts(AddPathOptions {
             path: file_path,
             mode: ImportMode::TryReference,
@@ -804,7 +944,8 @@ async fn import_with_progress(
         });
 
         let mut stream = import.stream().await;
-        let mut item_size = 0u64;
+        let mut item_size = expected_size;
+        let mut file_done = 0u64;
         let temp_tag = loop {
             let item = stream
                 .next()
@@ -813,22 +954,35 @@ async fn import_with_progress(
 
             match item {
                 AddProgressItem::Size(size) => {
+                    if size != expected_size {
+                        let without_expected = total_expected_bytes.saturating_sub(expected_size);
+                        total_expected_bytes = sum_sizes([without_expected, size].into_iter())?;
+                    }
                     item_size = size;
                     reporter.report(SendProgress::Importing {
                         file_name: name.clone(),
-                        bytes_done: 0,
-                        bytes_total: size,
+                        bytes_done: imported_so_far,
+                        bytes_total: total_expected_bytes.max(imported_so_far),
                     });
+                    last_reported = imported_so_far;
                 }
-                AddProgressItem::CopyProgress(offset) => {
-                    reporter.report(SendProgress::Importing {
-                        file_name: name.clone(),
-                        bytes_done: offset,
-                        bytes_total: item_size,
-                    });
+                // TryReference hashes in-place via OutboardProgress without emitting CopyProgress.
+                AddProgressItem::CopyProgress(offset)
+                | AddProgressItem::OutboardProgress(offset) => {
+                    file_done = file_done.max(offset.min(item_size));
+                    let cumulative = sum_sizes([imported_so_far, file_done].into_iter())?;
+                    if cumulative >= last_reported.saturating_add(progress_step)
+                        || file_done == item_size
+                    {
+                        reporter.report(SendProgress::Importing {
+                            file_name: name.clone(),
+                            bytes_done: cumulative,
+                            bytes_total: total_expected_bytes.max(cumulative),
+                        });
+                        last_reported = cumulative;
+                    }
                 }
                 AddProgressItem::CopyDone => {}
-                AddProgressItem::OutboardProgress(_) => {}
                 AddProgressItem::Error(cause) => {
                     anyhow::bail!("error importing {}: {}", name, cause);
                 }
@@ -837,6 +991,15 @@ async fn import_with_progress(
                 }
             }
         };
+        imported_so_far = sum_sizes([imported_so_far, item_size].into_iter())?;
+        if imported_so_far > last_reported {
+            reporter.report(SendProgress::Importing {
+                file_name: name.clone(),
+                bytes_done: imported_so_far,
+                bytes_total: total_expected_bytes.max(imported_so_far),
+            });
+            last_reported = imported_so_far;
+        }
         names_and_tags.push((name, temp_tag, item_size));
     }
 
@@ -897,11 +1060,22 @@ async fn export_with_progress(
         }
 
         // create_new atomically refuses existing files and dangling symlinks.
-        let mut output = tokio::fs::OpenOptions::new()
+        let mut output = match tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target)
-            .await?;
+            .await
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                anyhow::bail!(
+                    "Cannot save '{}': a file with that name already exists in '{}'. Choose another folder and try again.",
+                    name,
+                    destination_dir
+                );
+            }
+            Err(e) => return Err(e.into()),
+        };
         let mut pending = PendingExport(Some(target.clone()));
         reporter.report(ReceiveProgress::Exporting {
             file_name: name.clone(),
@@ -1600,6 +1774,175 @@ mod tests {
         );
         assert_eq!(reported.last().copied(), Some(total));
         db.shutdown().await?;
+        tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_import_reports_cumulative_progress() -> anyhow::Result<()> {
+        let base =
+            std::env::temp_dir().join(format!("sendme-import-prog-{}", rand::random::<u64>()));
+        let folder = base.join("bundle");
+        tokio::fs::create_dir_all(&folder).await?;
+        let first = vec![b'a'; 64 * 1024];
+        let second = vec![b'b'; 96 * 1024];
+        let total = (first.len() + second.len()) as u64;
+        tokio::fs::write(folder.join("first.bin"), &first).await?;
+        tokio::fs::write(folder.join("second.bin"), &second).await?;
+
+        let db = FsStore::load(base.join("store")).await?;
+        let reporter = TestSendReporter {
+            events: Arc::new(Mutex::new(Vec::new())),
+        };
+        let (_tag, imported_size, _collection) =
+            import_with_progress(folder, &db, &reporter).await?;
+        assert_eq!(imported_size, total);
+
+        let reported: Vec<(u64, u64)> = reporter
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                SendProgress::Importing {
+                    bytes_done,
+                    bytes_total,
+                    ..
+                } => Some((*bytes_done, *bytes_total)),
+                _ => None,
+            })
+            .collect();
+        assert!(!reported.is_empty());
+        assert!(
+            reported.iter().all(|&(_, b_total)| b_total == total),
+            "expected cumulative total {total}, got {reported:?}"
+        );
+        assert!(
+            reported.windows(2).all(|w| w[0].0 <= w[1].0),
+            "import progress went backwards: {reported:?}"
+        );
+        assert_eq!(reported.last().copied(), Some((total, total)));
+
+        db.shutdown().await?;
+        tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_receive_accepts_whitespace_wrapped_ticket_and_clear_overwrite_error(
+    ) -> anyhow::Result<()> {
+        let _guard = TEST_LOCK.lock().await;
+        let base = std::env::temp_dir().join(format!("sendme-wrap-{}", rand::random::<u64>()));
+        let src = base.join("src");
+        let temp = base.join("temp");
+        let dest = base.join("dest");
+        tokio::fs::create_dir_all(&src).await?;
+        tokio::fs::create_dir_all(&temp).await?;
+        tokio::fs::create_dir_all(&dest).await?;
+
+        let file_path = src.join("note.txt");
+        tokio::fs::write(&file_path, b"hello wrapped ticket").await?;
+
+        let send_events = Arc::new(Mutex::new(Vec::new()));
+        let send_reporter = TestSendReporter {
+            events: send_events.clone(),
+        };
+        start_send_inner(
+            file_path.to_string_lossy().into_owned(),
+            temp.to_string_lossy().into_owned(),
+            &send_reporter,
+        )
+        .await?;
+
+        let ticket = send_events
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|e| match e {
+                SendProgress::Sharing { ticket } => Some(ticket.clone()),
+                _ => None,
+            })
+            .expect("ticket should be emitted");
+
+        // Pre-create destination file to verify clear overwrite error, then remove it
+        // and verify wrapped ticket succeeds.
+        tokio::fs::write(dest.join("note.txt"), b"keep").await?;
+        let wrapped = ticket
+            .as_bytes()
+            .chunks(32)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n  ");
+
+        let recv_events = Arc::new(Mutex::new(Vec::new()));
+        let recv_reporter = TestReceiveReporter {
+            events: recv_events.clone(),
+        };
+        start_receive_inner(
+            wrapped.clone(),
+            temp.to_string_lossy().into_owned(),
+            dest.to_string_lossy().into_owned(),
+            &recv_reporter,
+        )
+        .await?;
+
+        let err = recv_events
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|e| match e {
+                ReceiveProgress::Failed { error } => Some(error.clone()),
+                _ => None,
+            })
+            .expect("overwrite must fail");
+        assert!(err.contains("already exists"), "unexpected error: {err}");
+        assert_eq!(tokio::fs::read(dest.join("note.txt")).await?, b"keep");
+
+        tokio::fs::remove_file(dest.join("note.txt")).await?;
+        recv_events.lock().unwrap().clear();
+        start_receive_inner(
+            wrapped,
+            temp.to_string_lossy().into_owned(),
+            dest.to_string_lossy().into_owned(),
+            &recv_reporter,
+        )
+        .await?;
+        assert_eq!(
+            tokio::fs::read(dest.join("note.txt")).await?,
+            b"hello wrapped ticket"
+        );
+
+        stop_send()?;
+        tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_stop_send_cancels_queued_start() -> anyhow::Result<()> {
+        let _guard = TEST_LOCK.lock().await;
+        let base = std::env::temp_dir().join(format!("sendme-qstop-{}", rand::random::<u64>()));
+        tokio::fs::create_dir_all(&base).await?;
+        let file = base.join("item.txt");
+        tokio::fs::write(&file, b"queued").await?;
+
+        let lock_holder = SEND_START_LOCK.lock().await;
+        let reporter = TestSendReporter {
+            events: Arc::new(Mutex::new(Vec::new())),
+        };
+        let events = reporter.events.clone();
+        let path_str = file.to_string_lossy().into_owned();
+        let temp_str = base.to_string_lossy().into_owned();
+
+        let task =
+            tokio::spawn(async move { start_send_inner(path_str, temp_str, &reporter).await });
+        tokio::task::yield_now().await;
+        stop_send()?;
+        drop(lock_holder);
+
+        let result = task.await?;
+        assert!(result.is_err());
+        assert!(events.lock().unwrap().is_empty());
+        assert!(ACTIVE_SEND.lock().unwrap().is_none());
         tokio::fs::remove_dir_all(base).await?;
         Ok(())
     }
