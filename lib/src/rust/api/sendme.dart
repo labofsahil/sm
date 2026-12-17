@@ -8,10 +8,14 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'sendme.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `canonicalized_path_to_string`, `export_with_progress`, `get_export_path`, `import_with_progress`, `start_receive_inner`, `start_send_inner`, `validate_path_component`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ReceiveSession`, `SendSession`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `canonicalized_path_to_string`, `export_with_progress`, `get_export_path`, `import_with_progress`, `new`, `start_receive_inner`, `start_send_inner`, `sum_sizes`, `validate_path_component`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PeerWatch`, `PendingExport`, `ReceiveSession`, `SendSession`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `accept`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `shutdown`
 // These functions are ignored (category: IgnoreBecauseNotAllowedOwner): `report`, `report`
+
+/// Whether the other phone has joined the send session that is running now.
+SendPeerState sendPeerState() =>
+    RustLib.instance.api.crateApiSendmeSendPeerState();
 
 /// Start sharing a file or directory over Iroh P2P.
 ///
@@ -92,6 +96,18 @@ sealed class ReceiveProgress with _$ReceiveProgress {
   /// A fatal error or user cancellation occurred during the receive workflow.
   const factory ReceiveProgress.failed({required String error}) =
       ReceiveProgress_Failed;
+}
+
+/// Whether the other phone has joined an active send session.
+enum SendPeerState {
+  /// No phone has connected yet; the share code is being waited on.
+  waiting,
+
+  /// At least one phone is connected and pulling the files from this device.
+  connected,
+
+  /// A phone connected, took the files and left; the code still serves new phones.
+  finished,
 }
 
 @freezed

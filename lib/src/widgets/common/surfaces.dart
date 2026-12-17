@@ -46,15 +46,8 @@ class EmptyState extends StatelessWidget {
             style: AppText.bodyStrong.copyWith(fontSize: 16),
           ),
           const SizedBox(height: AppSpace.xs),
-          Text(
-            body,
-            textAlign: TextAlign.center,
-            style: AppText.small,
-          ),
-          if (action != null) ...[
-            const SizedBox(height: AppSpace.lg),
-            action!,
-          ],
+          Text(body, textAlign: TextAlign.center, style: AppText.small),
+          if (action != null) ...[const SizedBox(height: AppSpace.lg), action!],
         ],
       ),
     );
@@ -91,11 +84,7 @@ class PaperCard extends StatelessWidget {
     );
 
     if (semanticLabel == null) return card;
-    return Semantics(
-      label: semanticLabel,
-      container: true,
-      child: card,
-    );
+    return Semantics(label: semanticLabel, container: true, child: card);
   }
 }
 
@@ -163,7 +152,11 @@ class QuietIconAction extends StatelessWidget {
           onPress: enabled ? onPress : null,
           variant: FButtonVariant.ghost,
           size: FButtonSizeVariant.sm,
-          child: Icon(icon, size: 18, color: enabled ? AppColors.muted : AppColors.faint),
+          child: Icon(
+            icon,
+            size: 18,
+            color: enabled ? AppColors.muted : AppColors.faint,
+          ),
         ),
       ),
     );

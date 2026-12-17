@@ -1,5 +1,8 @@
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sendme/src/rust/api/sendme.dart';
 import 'package:sendme/src/services/storage_service.dart';
 import 'package:sendme/src/theme/app_theme.dart';
 import 'package:sendme/src/theme/forui_theme.dart';
@@ -9,12 +12,17 @@ import 'support/test_fonts.dart';
 
 Widget _tab({
   String? sendPath,
+  int? fileSizeBytes,
   FolderStats? stats,
   String? error,
   bool isSending = false,
   String? ticket,
   double progress = 0,
   void Function(String)? onCopy,
+  VoidCallback? onPickFile,
+  VoidCallback? onPickFolder,
+  SendPeerState peerState = SendPeerState.waiting,
+  String? status,
 }) {
   return MaterialApp(
     theme: AppTheme.light,
@@ -22,15 +30,17 @@ Widget _tab({
     home: Scaffold(
       body: SendTab(
         sendPath: sendPath,
+        fileSizeBytes: fileSizeBytes,
         folderStats: stats,
         isImporting: false,
         isSending: isSending,
         sendTicket: ticket,
-        sendStatus: isSending ? 'Waiting for the other phone' : '',
+        sendStatus: status ?? (isSending ? 'Waiting for the other phone' : ''),
         sendProgress: progress,
         sendError: error,
-        onPickFile: () {},
-        onPickFolder: () {},
+        peerState: peerState,
+        onPickFile: onPickFile ?? () {},
+        onPickFolder: onPickFolder ?? () {},
         onClearSelection: () {},
         onStartSharing: () {},
         onStopSharing: () {},
@@ -137,5 +147,136 @@ void main() {
     await tester.tap(find.text('Copy code'));
     await tester.pump();
     expect(copied, ['blob1qd4x9sharecode']);
+  });
+
+  testWidgets('the plate marker follows the live peer state', (tester) async {
+    final semantics = tester.ensureSemantics();
+    for (final (state, label) in [
+      (SendPeerState.waiting, 'Waiting'),
+      (SendPeerState.connected, 'Sending'),
+      (SendPeerState.finished, 'Ended'),
+    ]) {
+      await _pumpTab(
+        tester,
+        _tab(
+          sendPath: '/storage/emulated/0/Download/Photos',
+          stats: const FolderStats(fileCount: 3, totalBytes: 2048),
+          isSending: true,
+          ticket: 'blob1qd4x9sharecode',
+          progress: 1,
+          peerState: state,
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(label), findsOneWidget, reason: '$state');
+      expect(
+        find.bySemanticsLabel(RegExp('Share status: $label')),
+        findsOneWidget,
+        reason: '$state',
+      );
+    }
+    semantics.dispose();
+  });
+
+  testWidgets('the ready share does not claim a percentage', (tester) async {
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/storage/emulated/0/Download/Photos',
+        stats: const FolderStats(fileCount: 3, totalBytes: 2048),
+        isSending: true,
+        ticket: 'blob1qd4x9sharecode',
+        progress: 1,
+        status: 'Sending to the other phone…',
+      ),
+    );
+
+    expect(find.text('Sending to the other phone…'), findsOneWidget);
+    expect(find.text('100%'), findsNothing);
+  });
+
+  testWidgets('share actions stay disabled until a ticket exists', (
+    tester,
+  ) async {
+    final copied = <String>[];
+    final semantics = tester.ensureSemantics();
+
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/storage/emulated/0/Download/Photos',
+        stats: const FolderStats(fileCount: 3, totalBytes: 2048),
+        isSending: true,
+        onCopy: copied.add,
+      ),
+    );
+
+    expect(find.text('Waiting for the share code…'), findsOneWidget);
+    for (final label in ['Copy code', 'Share code', 'Show QR code']) {
+      final node = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(
+        node.getSemanticsData().hasAction(SemanticsAction.tap),
+        isFalse,
+        reason: label,
+      );
+    }
+
+    await tester.tap(find.text('Copy code'), warnIfMissed: false);
+    await tester.pump();
+    expect(copied, isEmpty);
+    expect(find.text('Stop sharing'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('change action routes to folder or file picker matching type', (
+    tester,
+  ) async {
+    var filePicks = 0;
+    var folderPicks = 0;
+
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/storage/emulated/0/Download/Photos',
+        stats: const FolderStats(fileCount: 2, totalBytes: 512),
+        onPickFile: () => filePicks++,
+        onPickFolder: () => folderPicks++,
+      ),
+    );
+    await tester.tap(find.text('Change'));
+    await tester.pump();
+    expect(folderPicks, 1);
+    expect(filePicks, 0);
+
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/nonexistent/archive.zip',
+        fileSizeBytes: 2048,
+        onPickFile: () => filePicks++,
+        onPickFolder: () => folderPicks++,
+      ),
+    );
+    expect(find.text('2.00 KB'), findsOneWidget);
+    await tester.tap(find.text('Change'));
+    await tester.pump();
+    expect(filePicks, 1);
+    expect(folderPicks, 1);
+  });
+
+  testWidgets('active folder share displays a folder icon', (tester) async {
+    await _pumpTab(
+      tester,
+      _tab(
+        sendPath: '/storage/emulated/0/Download/Photos',
+        stats: const FolderStats(fileCount: 2, totalBytes: 512),
+        isSending: true,
+        ticket: 'blob1qd4x9sharecode',
+        progress: 1,
+      ),
+    );
+
+    expect(find.byIcon(FLucideIcons.folder), findsOneWidget);
   });
 }

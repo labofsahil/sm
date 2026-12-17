@@ -24,10 +24,7 @@ class StepIntro extends StatelessWidget {
       children: [
         Text(eyebrow.toUpperCase(), style: AppText.eyebrow),
         const SizedBox(height: AppSpace.md),
-        Semantics(
-          header: true,
-          child: Text(headline, style: AppText.hero),
-        ),
+        Semantics(header: true, child: Text(headline, style: AppText.hero)),
         const SizedBox(height: AppSpace.sm),
         Text(body, style: AppText.body.copyWith(color: AppColors.muted)),
       ],

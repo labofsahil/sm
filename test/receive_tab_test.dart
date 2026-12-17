@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,10 @@ Widget _tab({
   String? error,
   VoidCallback? onStart,
   bool isReceiving = false,
+  bool receiveComplete = false,
+  BigInt? receivedFiles,
+  String receivedDestination = '',
+  VoidCallback? onReceiveAnother,
 }) {
   return MaterialApp(
     theme: AppTheme.light,
@@ -26,6 +31,10 @@ Widget _tab({
         receiveSpeed: isReceiving ? '1.2 MB/s' : null,
         elapsedTime: isReceiving ? '4s' : null,
         receiveError: error,
+        receiveComplete: receiveComplete,
+        receivedFiles: receivedFiles,
+        receivedDestination: receivedDestination,
+        onReceiveAnother: onReceiveAnother,
         onPickDestFolder: () {},
         onShowStorageInfo: () {},
         onStartDownloading: onStart ?? () {},
@@ -129,6 +138,59 @@ void main() {
     expect(find.text('35%'), findsOneWidget);
     expect(find.text('1.2 MB/s'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
+    expect(find.textContaining('until the transfer finishes'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a finished download keeps its result on screen', (tester) async {
+    final ticket = TextEditingController();
+    addTearDown(ticket.dispose);
+    var receiveAnother = 0;
+
+    await _pumpTab(
+      tester,
+      _tab(
+        ticket: ticket,
+        receiveComplete: true,
+        receivedFiles: BigInt.from(3),
+        receivedDestination: '/storage/emulated/0/Download/Sendme',
+        onReceiveAnother: () => receiveAnother++,
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('The files are on this phone.'), findsOneWidget);
+    expect(find.text('Transfer complete'), findsOneWidget);
+    expect(find.text('3 files saved to'), findsOneWidget);
+    expect(find.text('/storage/emulated/0/Download/Sendme'), findsOneWidget);
+    expect(find.text('Download'), findsNothing);
+
+    await tester.tap(find.text('Receive another'));
+    await tester.pumpAndSettle();
+    expect(receiveAnother, 1);
+  });
+
+  testWidgets('the receive actions can be activated by a screen reader', (
+    tester,
+  ) async {
+    final ticket = TextEditingController();
+    addTearDown(ticket.dispose);
+    final semantics = tester.ensureSemantics();
+
+    await _pumpTab(tester, _tab(ticket: ticket));
+
+    for (final label in [
+      'Change folder',
+      'Paste code',
+      'Storage and permissions',
+    ]) {
+      final node = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(
+        node.getSemanticsData().hasAction(SemanticsAction.tap),
+        isTrue,
+        reason: label,
+      );
+    }
+    semantics.dispose();
   });
 }

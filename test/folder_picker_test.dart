@@ -107,4 +107,29 @@ void main() {
       {'.sendme_probe', 'sub'},
     );
   });
+
+  testWidgets('folder picker given a file path opens its parent directory', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('sendme-parent-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/photo.jpg')..writeAsStringSync('data');
+
+    await tester.pumpWidget(
+      MaterialApp(home: FolderPickerModal(initialPath: file.path)),
+    );
+    await tester.pump();
+    await tester.runAsync(() async {
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        await tester.pump();
+        if (find.text('photo.jpg').evaluate().isNotEmpty) break;
+      }
+    });
+    await tester.pump();
+
+    expect(find.text(directory.path), findsOneWidget);
+    expect(find.text('photo.jpg'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

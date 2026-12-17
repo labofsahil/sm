@@ -141,17 +141,18 @@ abstract final class AppText {
 /// wrappers) follow the same tokens as the Forui widgets.
 abstract final class AppTheme {
   static ThemeData get light {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.accent,
-      brightness: Brightness.light,
-    ).copyWith(
-      primary: AppColors.accent,
-      onPrimary: Colors.white,
-      surface: AppColors.bg,
-      onSurface: AppColors.text,
-      error: AppColors.danger,
-      outline: AppColors.border,
-    );
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: AppColors.accent,
+          brightness: Brightness.light,
+        ).copyWith(
+          primary: AppColors.accent,
+          onPrimary: Colors.white,
+          surface: AppColors.bg,
+          onSurface: AppColors.text,
+          error: AppColors.danger,
+          outline: AppColors.border,
+        );
 
     return ThemeData(
       useMaterial3: true,
