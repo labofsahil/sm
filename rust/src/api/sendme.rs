@@ -122,6 +122,7 @@ impl ReceiveProgressReporter for StreamSink<ReceiveProgress> {
 
 /// Internal state representing an active send session.
 struct SendSession {
+    seq: u64,
     router: Router,
     /// Retained to prevent Iroh blob garbage collection while sharing.
     #[allow(dead_code)]
@@ -131,6 +132,7 @@ struct SendSession {
 
 /// Internal state representing an active receive session.
 struct ReceiveSession {
+    seq: u64,
     cancel_tx: oneshot::Sender<()>,
 }
 
@@ -266,9 +268,16 @@ fn stop_send_up_to(up_to_seq: u64) {
                 false
             }
         });
-        ACTIVE_PEERS.store(0, Ordering::SeqCst);
-        PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
-        guard.take()
+        if guard
+            .as_ref()
+            .is_some_and(|session| session.seq <= up_to_seq)
+        {
+            ACTIVE_PEERS.store(0, Ordering::SeqCst);
+            PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
+            guard.take()
+        } else {
+            None
+        }
     };
     if let Some(session) = session {
         info!(
@@ -331,11 +340,25 @@ fn cancel_receive_up_to(up_to_seq: u64) {
                 false
             }
         });
-        guard.take()
+        if guard
+            .as_ref()
+            .is_some_and(|session| session.seq <= up_to_seq)
+        {
+            guard.take()
+        } else {
+            None
+        }
     };
     if let Some(session) = session {
         info!("[RECV] Cancelling active receive session");
         let _ = session.cancel_tx.send(());
+    }
+}
+
+fn clear_active_receive(seq: u64) {
+    let mut guard = ACTIVE_RECEIVE.lock().unwrap();
+    if guard.as_ref().is_some_and(|session| session.seq == seq) {
+        *guard = None;
     }
 }
 
@@ -358,6 +381,8 @@ async fn start_send_inner(
         anyhow::bail!("Send operation cancelled by user");
     }
     stop_send_up_to(seq - 1);
+    ACTIVE_PEERS.store(0, Ordering::SeqCst);
+    PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
 
     reporter.report(SendProgress::StartingEndpoint);
 
@@ -491,6 +516,7 @@ async fn start_send_inner(
 
     // 9. Store session state
     let session = SendSession {
+        seq,
         router,
         temp_tag,
         blobs_data_dir,
@@ -541,6 +567,7 @@ async fn start_receive_inner(
         });
         return Ok(());
     }
+    cancel_receive_up_to(seq - 1);
 
     // 2. Parse the ticket (ignoring line wraps/spaces from messaging apps)
     let cleaned_ticket: String = ticket_str.split_whitespace().collect();
@@ -568,13 +595,13 @@ async fn start_receive_inner(
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
     {
         let mut guard = ACTIVE_RECEIVE.lock().unwrap();
-        if RECV_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
+        if is_cancelled(&cancelled, seq) || RECV_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
             reporter.report(ReceiveProgress::Failed {
                 error: "Receive operation cancelled by user".to_string(),
             });
             return Ok(());
         }
-        *guard = Some(ReceiveSession { cancel_tx });
+        *guard = Some(ReceiveSession { seq, cancel_tx });
     }
 
     reporter.report(ReceiveProgress::Connecting);
@@ -598,14 +625,14 @@ async fn start_receive_inner(
     let endpoint = tokio::select! {
         biased;
         _ = &mut cancel_rx => {
-            *ACTIVE_RECEIVE.lock().unwrap() = None;
+            clear_active_receive(seq);
             reporter.report(ReceiveProgress::Failed {
                 error: "Receive operation cancelled by user".to_string(),
             });
             return Ok(());
         }
         _ = wait_cancelled(&mut cancelled, seq) => {
-            *ACTIVE_RECEIVE.lock().unwrap() = None;
+            clear_active_receive(seq);
             reporter.report(ReceiveProgress::Failed {
                 error: "Receive operation cancelled by user".to_string(),
             });
@@ -615,7 +642,7 @@ async fn start_receive_inner(
             Ok(ep) => ep,
             Err(e) => {
                 error!("[RECV] Endpoint bind failed: {}", e);
-                *ACTIVE_RECEIVE.lock().unwrap() = None;
+                clear_active_receive(seq);
                 return Err(e.into());
             }
         }
@@ -632,7 +659,7 @@ async fn start_receive_inner(
             e
         );
         endpoint.close().await;
-        *ACTIVE_RECEIVE.lock().unwrap() = None;
+        clear_active_receive(seq);
         return Err(e.into());
     }
     info!("[RECV] Blob store dir: {}", iroh_data_dir.display());
@@ -642,7 +669,7 @@ async fn start_receive_inner(
         _ = &mut cancel_rx => {
             endpoint.close().await;
             let _ = tokio::fs::remove_dir_all(&iroh_data_dir).await;
-            *ACTIVE_RECEIVE.lock().unwrap() = None;
+            clear_active_receive(seq);
             reporter.report(ReceiveProgress::Failed {
                 error: "Receive operation cancelled by user".to_string(),
             });
@@ -651,7 +678,7 @@ async fn start_receive_inner(
         _ = wait_cancelled(&mut cancelled, seq) => {
             endpoint.close().await;
             let _ = tokio::fs::remove_dir_all(&iroh_data_dir).await;
-            *ACTIVE_RECEIVE.lock().unwrap() = None;
+            clear_active_receive(seq);
             reporter.report(ReceiveProgress::Failed {
                 error: "Receive operation cancelled by user".to_string(),
             });
@@ -663,7 +690,7 @@ async fn start_receive_inner(
                 error!("[RECV] FsStore::load failed: {}", e);
                 endpoint.close().await;
                 let _ = tokio::fs::remove_dir_all(&iroh_data_dir).await;
-                *ACTIVE_RECEIVE.lock().unwrap() = None;
+                clear_active_receive(seq);
                 return Err(e.into());
             }
         }
@@ -819,7 +846,7 @@ async fn start_receive_inner(
     let _ = db_clone.shutdown().await;
     drop(db_clone);
     let _ = tokio::fs::remove_dir_all(&iroh_data_dir).await;
-    *ACTIVE_RECEIVE.lock().unwrap() = None;
+    clear_active_receive(seq);
 
     match result {
         Ok((files, bytes, exported_paths)) => {
@@ -1944,6 +1971,89 @@ mod tests {
         assert!(events.lock().unwrap().is_empty());
         assert!(ACTIVE_SEND.lock().unwrap().is_none());
         tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_stale_stop_send_does_not_tear_down_newer_session() -> anyhow::Result<()> {
+        let _guard = TEST_LOCK.lock().await;
+        let base = std::env::temp_dir().join(format!("sendme-stalesend-{}", rand::random::<u64>()));
+        tokio::fs::create_dir_all(&base).await?;
+        let file = base.join("sample.txt");
+        tokio::fs::write(&file, b"session two").await?;
+
+        let reporter = TestSendReporter {
+            events: Arc::new(Mutex::new(Vec::new())),
+        };
+        let older_seq = SEND_SEQ.load(Ordering::SeqCst);
+        start_send_inner(
+            file.to_string_lossy().into_owned(),
+            base.to_string_lossy().into_owned(),
+            &reporter,
+        )
+        .await?;
+        let (active_seq, blobs_dir) = {
+            let guard = ACTIVE_SEND.lock().unwrap();
+            let active = guard.as_ref().expect("active send");
+            (active.seq, active.blobs_data_dir.clone())
+        };
+        assert!(active_seq > older_seq);
+
+        ACTIVE_PEERS.store(1, Ordering::SeqCst);
+        PEER_EVER_CONNECTED.store(true, Ordering::SeqCst);
+
+        // A delayed cancellation captured before the newer session started must
+        // neither tear down the newer active session nor reset its peer state.
+        stop_send_up_to(older_seq);
+        assert_eq!(
+            ACTIVE_SEND.lock().unwrap().as_ref().map(|s| s.seq),
+            Some(active_seq)
+        );
+        assert_eq!(ACTIVE_PEERS.load(Ordering::SeqCst), 1);
+        assert!(PEER_EVER_CONNECTED.load(Ordering::SeqCst));
+
+        stop_send()?;
+        assert!(ACTIVE_SEND.lock().unwrap().is_none());
+        assert_eq!(ACTIVE_PEERS.load(Ordering::SeqCst), 0);
+        assert!(!PEER_EVER_CONNECTED.load(Ordering::SeqCst));
+        for _ in 0..40 {
+            if !blobs_dir.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(!blobs_dir.exists());
+        tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_stale_cancel_receive_does_not_abort_newer_session() -> anyhow::Result<()> {
+        let _guard = TEST_LOCK.lock().await;
+        let older_seq = RECV_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+        let newer_seq = RECV_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, mut rx) = oneshot::channel::<()>();
+        *ACTIVE_RECEIVE.lock().unwrap() = Some(ReceiveSession {
+            seq: newer_seq,
+            cancel_tx: tx,
+        });
+
+        // A delayed cancellation from the older generation must not abort the
+        // newer active receive session.
+        cancel_receive_up_to(older_seq);
+        clear_active_receive(older_seq);
+        assert_eq!(
+            ACTIVE_RECEIVE.lock().unwrap().as_ref().map(|s| s.seq),
+            Some(newer_seq)
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+
+        cancel_receive()?;
+        assert!(ACTIVE_RECEIVE.lock().unwrap().is_none());
+        assert!(rx.try_recv().is_ok());
         Ok(())
     }
 }

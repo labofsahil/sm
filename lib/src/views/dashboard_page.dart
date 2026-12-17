@@ -34,7 +34,9 @@ class _DashboardPageState extends State<DashboardPage> {
   late final LogController _logs;
   late final TransferController _transfer;
   final ScrollController _logsScrollController = ScrollController();
-  bool _pickingPath = false;
+  bool _pickingSendFile = false;
+  bool _pickingSendFolder = false;
+  bool _pickingDestFolder = false;
 
   @override
   void initState() {
@@ -48,18 +50,21 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   void _scrollLogsToBottom() {
+    if (!_logsScrollController.hasClients) return;
+    // Measure before the new lines lay out so multi-line batches above 48px
+    // still auto-scroll when the user was already near the bottom.
+    if (_logsScrollController.position.extentAfter > 48) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_logsScrollController.hasClients) return;
-      final position = _logsScrollController.position;
-      // Do not yank the viewport back down if the user scrolled up to read.
-      if (position.extentAfter <= 48) {
-        _logsScrollController.jumpTo(position.maxScrollExtent);
-      }
+      if (!mounted || !_logsScrollController.hasClients) return;
+      _logsScrollController.jumpTo(
+        _logsScrollController.position.maxScrollExtent,
+      );
     });
   }
 
   @override
   void dispose() {
+    _logs.onAppended = null;
     _logs.dispose();
     _transfer.onDestinationRequired = null;
     _transfer.dispose();
@@ -68,8 +73,8 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _pickSendFile() async {
-    if (_pickingPath) return;
-    _pickingPath = true;
+    if (_pickingSendFile) return;
+    _pickingSendFile = true;
     try {
       final file = await FilePicker.pickFile();
       final path = file?.path;
@@ -79,13 +84,13 @@ class _DashboardPageState extends State<DashboardPage> {
     } catch (e) {
       _transfer.reportSendError('Could not open that file: $e');
     } finally {
-      _pickingPath = false;
+      _pickingSendFile = false;
     }
   }
 
   Future<void> _pickSendFolder() async {
-    if (_pickingPath) return;
-    _pickingPath = true;
+    if (_pickingSendFolder) return;
+    _pickingSendFolder = true;
     try {
       if (Platform.isAndroid) {
         final hasPermission = await StorageService.checkStoragePermission();
@@ -111,20 +116,24 @@ class _DashboardPageState extends State<DashboardPage> {
           return;
         }
 
+        final selectionGeneration = _transfer.sendSelectionGeneration;
         final stats = await StorageService.inspectFolder(selectedPath);
-        if (!mounted) return;
+        if (!mounted ||
+            _transfer.sendSelectionGeneration != selectionGeneration) {
+          return;
+        }
         _transfer.selectSendFolder(selectedPath, stats);
       }
     } catch (e) {
       _transfer.reportSendError('Could not read that folder: $e');
     } finally {
-      _pickingPath = false;
+      _pickingSendFolder = false;
     }
   }
 
   Future<void> _pickDestFolder() async {
-    if (_pickingPath) return;
-    _pickingPath = true;
+    if (_pickingDestFolder) return;
+    _pickingDestFolder = true;
     try {
       final selectedPath = await FolderPickerModal.show(
         context,
@@ -145,7 +154,7 @@ class _DashboardPageState extends State<DashboardPage> {
         AppToast.warn(context, 'Could not open the folder list: $e');
       }
     } finally {
-      _pickingPath = false;
+      _pickingDestFolder = false;
     }
   }
 

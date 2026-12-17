@@ -36,6 +36,9 @@ class TransferController extends ChangeNotifier {
   // Send state
   int _sendGeneration = 0;
   int _sendSelectionGeneration = 0;
+
+  /// Monotonic counter incremented on every send selection change.
+  int get sendSelectionGeneration => _sendSelectionGeneration;
   String? _sendPath;
   int? _sendFileSizeBytes;
   FolderStats? _folderStats;

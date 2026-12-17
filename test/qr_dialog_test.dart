@@ -49,6 +49,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Scan to connect'), findsOneWidget);
     expect(find.text('Sharing · my_folder'), findsOneWidget);
+    expect(find.textContaining('too long'), findsNothing);
 
     await tester.tap(find.text('Copy code'));
     await tester.pumpAndSettle();

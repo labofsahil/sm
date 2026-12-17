@@ -262,6 +262,7 @@ void main() {
     await tester.tap(find.text('Change'));
     await tester.pump();
     expect(filePicks, 1);
+    expect(folderPicks, 1);
   });
 
   testWidgets('active folder share displays a folder icon', (tester) async {

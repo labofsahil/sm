@@ -116,7 +116,11 @@ void main() {
       addTearDown(transfer.dispose);
 
       transfer.selectSendFile(file.path);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (transfer.sendFileSizeBytes == null &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       expect(transfer.sendFileSizeBytes, 1234);
 
       transfer.clearSendSelection();
