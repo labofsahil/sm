@@ -84,8 +84,8 @@ class QrDialog extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       fileName?.isNotEmpty == true
-                          ? 'Pick file · $fileName'
-                          : 'Pick file · the other phone scans this',
+                          ? 'Sharing · $fileName'
+                          : 'The other phone scans this',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: AppText.small,
@@ -113,6 +113,7 @@ class QrDialog extends StatelessWidget {
               child: QrImageView(
                 data: ticket,
                 version: QrVersions.auto,
+                errorCorrectionLevel: QrErrorCorrectLevel.L,
                 size: 196,
                 eyeStyle: const QrEyeStyle(
                   eyeShape: QrEyeShape.square,
@@ -121,6 +122,17 @@ class QrDialog extends StatelessWidget {
                 dataModuleStyle: const QrDataModuleStyle(
                   dataModuleShape: QrDataModuleShape.square,
                   color: AppColors.plate,
+                ),
+                errorStateBuilder: (context, error) => SizedBox(
+                  width: 196,
+                  height: 196,
+                  child: Center(
+                    child: Text(
+                      'Code is too long for a QR image. Use Copy code or Share instead.',
+                      textAlign: TextAlign.center,
+                      style: AppText.small,
+                    ),
+                  ),
                 ),
               ),
             ),

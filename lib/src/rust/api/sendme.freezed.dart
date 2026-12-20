@@ -21,7 +21,7 @@ mixin _$ReceiveProgress {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress);
 }
 
 
@@ -30,7 +30,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-  return 'ReceiveProgress()';
+    return 'ReceiveProgress()';
 }
 
 
@@ -222,7 +222,7 @@ class ReceiveProgress_Connecting extends ReceiveProgress {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Connecting);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Connecting);
 }
 
 
@@ -231,7 +231,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-  return 'ReceiveProgress.connecting()';
+    return 'ReceiveProgress.connecting()';
 }
 
 
@@ -254,7 +254,7 @@ class ReceiveProgress_Connected extends ReceiveProgress {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Connected);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Connected);
 }
 
 
@@ -263,7 +263,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-  return 'ReceiveProgress.connected()';
+    return 'ReceiveProgress.connected()';
 }
 
 
@@ -286,7 +286,7 @@ class ReceiveProgress_RetrievingMetadata extends ReceiveProgress {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_RetrievingMetadata);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_RetrievingMetadata);
 }
 
 
@@ -295,7 +295,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-  return 'ReceiveProgress.retrievingMetadata()';
+    return 'ReceiveProgress.retrievingMetadata()';
 }
 
 
@@ -325,16 +325,18 @@ $ReceiveProgress_DownloadingCopyWith<ReceiveProgress_Downloading> get copyWith =
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Downloading&&(identical(other.bytesDownloaded, bytesDownloaded) || other.bytesDownloaded == bytesDownloaded)&&(identical(other.totalBytes, totalBytes) || other.totalBytes == totalBytes)&&(identical(other.percentage, percentage) || other.percentage == percentage));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Downloading&&(identical(other.bytesDownloaded, bytesDownloaded) || other.bytesDownloaded == bytesDownloaded)&&(identical(other.totalBytes, totalBytes) || other.totalBytes == totalBytes)&&(identical(other.percentage, percentage) || other.percentage == percentage));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,bytesDownloaded,totalBytes,percentage);
+int get hashCode {
+    return Object.hash(runtimeType,bytesDownloaded,totalBytes,percentage);
+}
 
 @override
 String toString() {
-  return 'ReceiveProgress.downloading(bytesDownloaded: $bytesDownloaded, totalBytes: $totalBytes, percentage: $percentage)';
+    return 'ReceiveProgress.downloading(bytesDownloaded: $bytesDownloaded, totalBytes: $totalBytes, percentage: $percentage)';
 }
 
 
@@ -393,16 +395,18 @@ $ReceiveProgress_DownloadDoneCopyWith<ReceiveProgress_DownloadDone> get copyWith
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_DownloadDone&&(identical(other.totalBytes, totalBytes) || other.totalBytes == totalBytes));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_DownloadDone&&(identical(other.totalBytes, totalBytes) || other.totalBytes == totalBytes));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,totalBytes);
+int get hashCode {
+    return Object.hash(runtimeType,totalBytes);
+}
 
 @override
 String toString() {
-  return 'ReceiveProgress.downloadDone(totalBytes: $totalBytes)';
+    return 'ReceiveProgress.downloadDone(totalBytes: $totalBytes)';
 }
 
 
@@ -461,16 +465,18 @@ $ReceiveProgress_ExportingCopyWith<ReceiveProgress_Exporting> get copyWith => _$
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Exporting&&(identical(other.fileName, fileName) || other.fileName == fileName)&&(identical(other.bytesExported, bytesExported) || other.bytesExported == bytesExported)&&(identical(other.bytesTotal, bytesTotal) || other.bytesTotal == bytesTotal));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Exporting&&(identical(other.fileName, fileName) || other.fileName == fileName)&&(identical(other.bytesExported, bytesExported) || other.bytesExported == bytesExported)&&(identical(other.bytesTotal, bytesTotal) || other.bytesTotal == bytesTotal));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,fileName,bytesExported,bytesTotal);
+int get hashCode {
+    return Object.hash(runtimeType,fileName,bytesExported,bytesTotal);
+}
 
 @override
 String toString() {
-  return 'ReceiveProgress.exporting(fileName: $fileName, bytesExported: $bytesExported, bytesTotal: $bytesTotal)';
+    return 'ReceiveProgress.exporting(fileName: $fileName, bytesExported: $bytesExported, bytesTotal: $bytesTotal)';
 }
 
 
@@ -537,16 +543,18 @@ $ReceiveProgress_FinishedCopyWith<ReceiveProgress_Finished> get copyWith => _$Re
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Finished&&(identical(other.totalFiles, totalFiles) || other.totalFiles == totalFiles)&&(identical(other.totalBytes, totalBytes) || other.totalBytes == totalBytes)&&const DeepCollectionEquality().equals(other._exportedPaths, _exportedPaths));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Finished&&(identical(other.totalFiles, totalFiles) || other.totalFiles == totalFiles)&&(identical(other.totalBytes, totalBytes) || other.totalBytes == totalBytes)&&const DeepCollectionEquality().equals(other.exportedPaths, _exportedPaths));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,totalFiles,totalBytes,const DeepCollectionEquality().hash(_exportedPaths));
+int get hashCode {
+    return Object.hash(runtimeType,totalFiles,totalBytes,const DeepCollectionEquality().hash(_exportedPaths));
+}
 
 @override
 String toString() {
-  return 'ReceiveProgress.finished(totalFiles: $totalFiles, totalBytes: $totalBytes, exportedPaths: $exportedPaths)';
+    return 'ReceiveProgress.finished(totalFiles: $totalFiles, totalBytes: $totalBytes, exportedPaths: $exportedPaths)';
 }
 
 
@@ -605,16 +613,18 @@ $ReceiveProgress_FailedCopyWith<ReceiveProgress_Failed> get copyWith => _$Receiv
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Failed&&(identical(other.error, error) || other.error == error));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ReceiveProgress_Failed&&(identical(other.error, error) || other.error == error));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,error);
+int get hashCode {
+    return Object.hash(runtimeType,error);
+}
 
 @override
 String toString() {
-  return 'ReceiveProgress.failed(error: $error)';
+    return 'ReceiveProgress.failed(error: $error)';
 }
 
 
@@ -661,7 +671,7 @@ mixin _$SendProgress {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress);
 }
 
 
@@ -670,7 +680,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-  return 'SendProgress()';
+    return 'SendProgress()';
 }
 
 
@@ -851,16 +861,18 @@ $SendProgress_ImportingCopyWith<SendProgress_Importing> get copyWith => _$SendPr
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_Importing&&(identical(other.fileName, fileName) || other.fileName == fileName)&&(identical(other.bytesDone, bytesDone) || other.bytesDone == bytesDone)&&(identical(other.bytesTotal, bytesTotal) || other.bytesTotal == bytesTotal));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_Importing&&(identical(other.fileName, fileName) || other.fileName == fileName)&&(identical(other.bytesDone, bytesDone) || other.bytesDone == bytesDone)&&(identical(other.bytesTotal, bytesTotal) || other.bytesTotal == bytesTotal));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,fileName,bytesDone,bytesTotal);
+int get hashCode {
+    return Object.hash(runtimeType,fileName,bytesDone,bytesTotal);
+}
 
 @override
 String toString() {
-  return 'SendProgress.importing(fileName: $fileName, bytesDone: $bytesDone, bytesTotal: $bytesTotal)';
+    return 'SendProgress.importing(fileName: $fileName, bytesDone: $bytesDone, bytesTotal: $bytesTotal)';
 }
 
 
@@ -919,16 +931,18 @@ $SendProgress_ImportDoneCopyWith<SendProgress_ImportDone> get copyWith => _$Send
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_ImportDone&&(identical(other.totalSize, totalSize) || other.totalSize == totalSize));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_ImportDone&&(identical(other.totalSize, totalSize) || other.totalSize == totalSize));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,totalSize);
+int get hashCode {
+    return Object.hash(runtimeType,totalSize);
+}
 
 @override
 String toString() {
-  return 'SendProgress.importDone(totalSize: $totalSize)';
+    return 'SendProgress.importDone(totalSize: $totalSize)';
 }
 
 
@@ -980,7 +994,7 @@ class SendProgress_StartingEndpoint extends SendProgress {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_StartingEndpoint);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_StartingEndpoint);
 }
 
 
@@ -989,7 +1003,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-  return 'SendProgress.startingEndpoint()';
+    return 'SendProgress.startingEndpoint()';
 }
 
 
@@ -1017,16 +1031,18 @@ $SendProgress_SharingCopyWith<SendProgress_Sharing> get copyWith => _$SendProgre
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_Sharing&&(identical(other.ticket, ticket) || other.ticket == ticket));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_Sharing&&(identical(other.ticket, ticket) || other.ticket == ticket));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,ticket);
+int get hashCode {
+    return Object.hash(runtimeType,ticket);
+}
 
 @override
 String toString() {
-  return 'SendProgress.sharing(ticket: $ticket)';
+    return 'SendProgress.sharing(ticket: $ticket)';
 }
 
 
@@ -1083,16 +1099,18 @@ $SendProgress_FailedCopyWith<SendProgress_Failed> get copyWith => _$SendProgress
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_Failed&&(identical(other.error, error) || other.error == error));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SendProgress_Failed&&(identical(other.error, error) || other.error == error));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,error);
+int get hashCode {
+    return Object.hash(runtimeType,error);
+}
 
 @override
 String toString() {
-  return 'SendProgress.failed(error: $error)';
+    return 'SendProgress.failed(error: $error)';
 }
 
 

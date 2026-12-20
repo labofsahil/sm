@@ -36,20 +36,32 @@ class _LogsTabState extends State<LogsTab> {
     super.dispose();
   }
 
-  bool _matchesLevel(String line) {
-    final lower = line.toLowerCase();
-    return switch (_selectedLevel) {
-      LogLevelFilter.all => true,
-      LogLevelFilter.error =>
-        lower.contains('[error]') || lower.contains('error'),
-      LogLevelFilter.warn =>
-        lower.contains('[warn]') ||
-            lower.contains('warning') ||
-            lower.contains('warn'),
-      LogLevelFilter.info => lower.contains('[info]') || lower.contains('info'),
-      LogLevelFilter.debug =>
-        lower.contains('[debug]') || lower.contains('debug'),
+  static final RegExp _bracketedLevel = RegExp(
+    r'\[(ERROR|WARN(?:ING)?|INFO|DEBUG|TRACE)\]',
+    caseSensitive: false,
+  );
+  static final RegExp _wordLevel = RegExp(
+    r'(?:^|\s)(ERROR|WARN(?:ING)?|INFO|DEBUG|TRACE)(?=\s|:|$)',
+    caseSensitive: false,
+  );
+
+  LogLevelFilter? _levelOf(String line) {
+    final match =
+        _bracketedLevel.firstMatch(line) ?? _wordLevel.firstMatch(line);
+    if (match == null) return null;
+    final token = match.group(1)!.toUpperCase();
+    return switch (token) {
+      'ERROR' => LogLevelFilter.error,
+      'WARN' || 'WARNING' => LogLevelFilter.warn,
+      'INFO' => LogLevelFilter.info,
+      'DEBUG' || 'TRACE' => LogLevelFilter.debug,
+      _ => null,
     };
+  }
+
+  bool _matchesLevel(String line) {
+    if (_selectedLevel == LogLevelFilter.all) return true;
+    return _levelOf(line) == _selectedLevel;
   }
 
   List<String> get _visible {
@@ -61,17 +73,12 @@ class _LogsTabState extends State<LogsTab> {
   }
 
   Color _lineColor(String line) {
-    final lower = line.toLowerCase();
-    if (lower.contains('[error]') || lower.contains('error')) {
-      return AppColors.danger;
-    }
-    if (lower.contains('[warn]') || lower.contains('warn')) {
-      return AppColors.warning;
-    }
-    if (lower.contains('[debug]') || lower.contains('debug')) {
-      return AppColors.muted;
-    }
-    return AppColors.text;
+    return switch (_levelOf(line)) {
+      LogLevelFilter.error => AppColors.danger,
+      LogLevelFilter.warn => AppColors.warning,
+      LogLevelFilter.debug => AppColors.muted,
+      LogLevelFilter.info || LogLevelFilter.all || null => AppColors.text,
+    };
   }
 
   @override
@@ -99,11 +106,13 @@ class _LogsTabState extends State<LogsTab> {
                   icon: FLucideIcons.copy,
                   label: 'Copy logs',
                   onPress: widget.onCopyLogs,
+                  enabled: total > 0,
                 ),
                 QuietIconAction(
                   icon: FLucideIcons.trash2,
                   label: 'Clear logs',
                   onPress: widget.onClearLogs,
+                  enabled: total > 0,
                 ),
               ],
             ),
@@ -189,25 +198,27 @@ class _LogsTabState extends State<LogsTab> {
                 border: Border.all(color: AppColors.border),
               ),
               child: visible.isEmpty
-                  ? EmptyState(
-                      icon: FLucideIcons.terminal,
-                      title: total == 0 ? 'No logs yet' : 'Nothing matches',
-                      body: total == 0
-                          ? 'Run a transfer and the events land here, newest '
-                                'last.'
-                          : 'No line matches this filter and search. Clear the '
-                                'search or pick ALL.',
-                      action: total == 0
-                          ? null
-                          : FButton(
-                              onPress: () => setState(() {
-                                _selectedLevel = LogLevelFilter.all;
-                                _search.clear();
-                              }),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.sm,
-                              child: const Text('Show all'),
-                            ),
+                  ? SingleChildScrollView(
+                      child: EmptyState(
+                        icon: FLucideIcons.terminal,
+                        title: total == 0 ? 'No logs yet' : 'Nothing matches',
+                        body: total == 0
+                            ? 'Run a transfer and the events land here, newest '
+                                  'last.'
+                            : 'No line matches this filter and search. Clear the '
+                                  'search or pick ALL.',
+                        action: total == 0
+                            ? null
+                            : FButton(
+                                onPress: () => setState(() {
+                                  _selectedLevel = LogLevelFilter.all;
+                                  _search.clear();
+                                }),
+                                variant: FButtonVariant.outline,
+                                size: FButtonSizeVariant.sm,
+                                child: const Text('Show all'),
+                              ),
+                      ),
                     )
                   : Scrollbar(
                       controller: widget.scrollController,
@@ -215,11 +226,10 @@ class _LogsTabState extends State<LogsTab> {
                         controller: widget.scrollController,
                         padding: const EdgeInsets.all(AppSpace.md),
                         itemCount: visible.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(height: 6),
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
                         itemBuilder: (context, index) {
                           final line = visible[index];
-                          return Text(
+                          return SelectableText(
                             line,
                             style: AppText.logLine.copyWith(
                               color: _lineColor(line),
@@ -254,6 +264,7 @@ class _FilterChip extends StatelessWidget {
       selected: selected,
       label: '$label filter',
       excludeSemantics: true,
+      onTap: onPress,
       child: Material(
         color: selected ? AppColors.accent : AppColors.bg,
         borderRadius: BorderRadius.circular(AppRadius.pill),

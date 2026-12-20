@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../rust/api/sendme.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common/code_plate.dart';
@@ -15,6 +16,7 @@ class SendTab extends StatelessWidget {
   const SendTab({
     super.key,
     required this.sendPath,
+    this.fileSizeBytes,
     required this.folderStats,
     required this.isSending,
     required this.isImporting,
@@ -22,6 +24,7 @@ class SendTab extends StatelessWidget {
     required this.sendStatus,
     required this.sendProgress,
     required this.sendError,
+    this.peerState = SendPeerState.waiting,
     required this.onPickFile,
     required this.onPickFolder,
     required this.onClearSelection,
@@ -32,6 +35,7 @@ class SendTab extends StatelessWidget {
   });
 
   final String? sendPath;
+  final int? fileSizeBytes;
   final FolderStats? folderStats;
   final bool isSending;
   final bool isImporting;
@@ -39,6 +43,7 @@ class SendTab extends StatelessWidget {
   final String sendStatus;
   final double sendProgress;
   final String? sendError;
+  final SendPeerState peerState;
   final VoidCallback onPickFile;
   final VoidCallback onPickFolder;
   final VoidCallback onClearSelection;
@@ -60,8 +65,13 @@ class SendTab extends StatelessWidget {
   String get _detail {
     if (folderStats != null) {
       final stats = folderStats!;
-      final files = stats.fileCount == 1 ? '1 file' : '${stats.fileCount} files';
+      final files = stats.fileCount == 1
+          ? '1 file'
+          : '${stats.fileCount} files';
       return '$files · ${StorageService.formatBytes(stats.totalBytes)}';
+    }
+    if (fileSizeBytes != null) {
+      return StorageService.formatBytes(fileSizeBytes);
     }
     try {
       final length = File(sendPath!).lengthSync();
@@ -222,7 +232,7 @@ class SendTab extends StatelessWidget {
                   _QuietAction(
                     icon: FLucideIcons.refreshCw,
                     label: 'Change',
-                    onPress: onPickFile,
+                    onPress: folderStats != null ? onPickFolder : onPickFile,
                   ),
                   const SizedBox(width: AppSpace.xs),
                   _QuietAction(
@@ -256,21 +266,26 @@ class SendTab extends StatelessWidget {
       const SizedBox(height: AppSpace.xxl),
       const InfoNote(
         icon: FLucideIcons.wifi,
-        text: 'Both phones on the same Wi-Fi finish fastest. Nothing is '
+        text:
+            'Both phones on the same Wi-Fi finish fastest. Nothing is '
             'uploaded to a server.',
       ),
     ];
   }
 
   List<Widget> _active(BuildContext context) {
-    final ticket = sendTicket;
+    final ticket = sendTicket ?? '';
+    final hasTicket = ticket.isNotEmpty;
     final name = _name;
     return [
       ShareCodePlate(
-        ticket: ticket ?? 'Waiting for the share code…',
-        onCopy: () => onCopyTicket(ticket ?? ''),
-        onShare: () => onShareTicket(ticket ?? ''),
-        onQr: () => QrDialog.show(context, ticket: ticket ?? '', fileName: name),
+        ticket: hasTicket ? ticket : 'Waiting for the share code…',
+        peerState: peerState,
+        onCopy: hasTicket ? () => onCopyTicket(ticket) : null,
+        onShare: hasTicket ? () => onShareTicket(ticket) : null,
+        onQr: hasTicket
+            ? () => QrDialog.show(context, ticket: ticket, fileName: name)
+            : null,
       ),
       const SizedBox(height: AppSpace.lg),
       PaperCard(
@@ -281,28 +296,34 @@ class SendTab extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    sendStatus.isEmpty ? 'Waiting for the other phone' : sendStatus,
+                    sendStatus.isEmpty
+                        ? 'Waiting for the other phone'
+                        : sendStatus,
                     style: AppText.bodyStrong,
                   ),
                 ),
-                if (sendProgress > 0)
+                if (sendProgress > 0 && sendProgress < 1)
                   Text(
                     '${(sendProgress * 100).clamp(0, 100).round()}%',
                     style: AppText.numeric.copyWith(color: AppColors.muted),
                   ),
               ],
             ),
-            const SizedBox(height: AppSpace.md),
-            FDeterminateProgress(
-              value: sendProgress.clamp(0, 1),
-              semanticsLabel: 'Transfer progress',
-            ),
+            if (sendProgress > 0 && sendProgress < 1) ...[
+              const SizedBox(height: AppSpace.md),
+              FDeterminateProgress(
+                value: sendProgress.clamp(0, 1),
+                semanticsLabel: 'Transfer progress',
+              ),
+            ],
             if (name != null) ...[
               const SizedBox(height: AppSpace.md),
               Row(
                 children: [
-                  const Icon(
-                    FLucideIcons.fileText,
+                  Icon(
+                    folderStats != null
+                        ? FLucideIcons.folder
+                        : FLucideIcons.fileText,
                     size: 14,
                     color: AppColors.muted,
                   ),
@@ -333,7 +354,8 @@ class SendTab extends StatelessWidget {
       const SizedBox(height: AppSpace.xxl),
       const InfoNote(
         icon: FLucideIcons.lock,
-        text: 'The code works only while this screen is open. Closing it ends '
+        text:
+            'The code works only while this screen is open. Closing it ends '
             'the share.',
       ),
     ];
@@ -357,6 +379,7 @@ class _QuietAction extends StatelessWidget {
       button: true,
       label: label,
       excludeSemantics: true,
+      onTap: onPress,
       child: Material(
         color: const Color(0x00000000),
         borderRadius: BorderRadius.circular(AppRadius.control),

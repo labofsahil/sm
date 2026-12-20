@@ -7,6 +7,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../rust/api/sendme.dart';
 import '../services/storage_service.dart';
 import '../state/log_controller.dart';
 import '../state/transfer_controller.dart';
@@ -33,6 +34,9 @@ class _DashboardPageState extends State<DashboardPage> {
   late final LogController _logs;
   late final TransferController _transfer;
   final ScrollController _logsScrollController = ScrollController();
+  bool _pickingSendFile = false;
+  bool _pickingSendFolder = false;
+  bool _pickingDestFolder = false;
 
   @override
   void initState() {
@@ -46,17 +50,21 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   void _scrollLogsToBottom() {
+    if (!_logsScrollController.hasClients) return;
+    // Measure before the new lines lay out so multi-line batches above 48px
+    // still auto-scroll when the user was already near the bottom.
+    if (_logsScrollController.position.extentAfter > 48) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_logsScrollController.hasClients) {
-        _logsScrollController.jumpTo(
-          _logsScrollController.position.maxScrollExtent,
-        );
-      }
+      if (!mounted || !_logsScrollController.hasClients) return;
+      _logsScrollController.jumpTo(
+        _logsScrollController.position.maxScrollExtent,
+      );
     });
   }
 
   @override
   void dispose() {
+    _logs.onAppended = null;
     _logs.dispose();
     _transfer.onDestinationRequired = null;
     _transfer.dispose();
@@ -65,6 +73,8 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _pickSendFile() async {
+    if (_pickingSendFile) return;
+    _pickingSendFile = true;
     try {
       final file = await FilePicker.pickFile();
       final path = file?.path;
@@ -73,10 +83,14 @@ class _DashboardPageState extends State<DashboardPage> {
       }
     } catch (e) {
       _transfer.reportSendError('Could not open that file: $e');
+    } finally {
+      _pickingSendFile = false;
     }
   }
 
   Future<void> _pickSendFolder() async {
+    if (_pickingSendFolder) return;
+    _pickingSendFolder = true;
     try {
       if (Platform.isAndroid) {
         final hasPermission = await StorageService.checkStoragePermission();
@@ -102,16 +116,24 @@ class _DashboardPageState extends State<DashboardPage> {
           return;
         }
 
+        final selectionGeneration = _transfer.sendSelectionGeneration;
         final stats = await StorageService.inspectFolder(selectedPath);
-        if (!mounted) return;
+        if (!mounted ||
+            _transfer.sendSelectionGeneration != selectionGeneration) {
+          return;
+        }
         _transfer.selectSendFolder(selectedPath, stats);
       }
     } catch (e) {
       _transfer.reportSendError('Could not read that folder: $e');
+    } finally {
+      _pickingSendFolder = false;
     }
   }
 
   Future<void> _pickDestFolder() async {
+    if (_pickingDestFolder) return;
+    _pickingDestFolder = true;
     try {
       final selectedPath = await FolderPickerModal.show(
         context,
@@ -120,10 +142,7 @@ class _DashboardPageState extends State<DashboardPage> {
       if (selectedPath != null && selectedPath.isNotEmpty) {
         if (selectedPath == '/' || selectedPath == '\\') {
           if (mounted) {
-            AppToast.warn(
-              context,
-              'Pick a specific folder to save into.',
-            );
+            AppToast.warn(context, 'Pick a specific folder to save into.');
           }
           return;
         }
@@ -134,6 +153,8 @@ class _DashboardPageState extends State<DashboardPage> {
       if (mounted) {
         AppToast.warn(context, 'Could not open the folder list: $e');
       }
+    } finally {
+      _pickingDestFolder = false;
     }
   }
 
@@ -226,13 +247,13 @@ class _DashboardPageState extends State<DashboardPage> {
   void _copyLogsToClipboard() {
     final logs = _logs.logs;
     if (logs.isEmpty) return;
-    Clipboard.setData(ClipboardData(text: logs.join('\n')));
+    unawaited(Clipboard.setData(ClipboardData(text: logs.join('\n'))));
     AppToast.confirm(context, 'Logs copied');
   }
 
   void _copyTicket(String text) {
     if (text.isEmpty) return;
-    Clipboard.setData(ClipboardData(text: text));
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
     AppToast.confirm(context, 'Share code copied');
   }
 
@@ -252,79 +273,97 @@ class _DashboardPageState extends State<DashboardPage> {
 
   (String, StatusTone) get _status {
     if (_transfer.isReceiving) return ('Receiving', StatusTone.active);
-    if (_transfer.isSending) return ('Sharing', StatusTone.live);
+    if (_transfer.isSending) {
+      return switch (_transfer.peerState) {
+        SendPeerState.connected => ('Sending', StatusTone.live),
+        SendPeerState.finished => ('Ended', StatusTone.idle),
+        SendPeerState.waiting => ('Sharing', StatusTone.live),
+      };
+    }
     if (_transfer.sendError != null || _transfer.receiveError != null) {
       return ('Needs attention', StatusTone.error);
     }
+    if (_transfer.receiveComplete) return ('Done', StatusTone.live);
     return ('Idle', StatusTone.idle);
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_transfer, _logs]),
+      listenable: _transfer,
       builder: (context, _) {
         final (statusLabel, tone) = _status;
-        return FScaffold(
-          header: _DashboardHeader(label: statusLabel, tone: tone),
-          childPad: false,
-          child: FTabs(
-            control: _tabs,
-            expands: true,
-            children: [
-              FTabEntry(
-                label: const Text('Send'),
-                child: _TabViewport(
-                  child: SendTab(
-                    sendPath: _transfer.sendPath,
-                    folderStats: _transfer.folderStats,
-                    isSending: _transfer.isSending,
-                    isImporting: _transfer.isImporting,
-                    sendTicket: _transfer.sendTicket,
-                    sendStatus: _transfer.sendStatus,
-                    sendProgress: _transfer.sendProgress,
-                    sendError: _transfer.sendError,
-                    onPickFile: _pickSendFile,
-                    onPickFolder: _pickSendFolder,
-                    onClearSelection: _transfer.clearSendSelection,
-                    onStartSharing: _transfer.startSharing,
-                    onStopSharing: _transfer.stopSharing,
-                    onCopyTicket: _copyTicket,
-                    onShareTicket: _shareTicket,
+        return SafeArea(
+          child: FScaffold(
+            header: _DashboardHeader(label: statusLabel, tone: tone),
+            childPad: false,
+            child: FTabs(
+              control: _tabs,
+              expands: true,
+              children: [
+                FTabEntry(
+                  label: const Text('Send'),
+                  child: _TabViewport(
+                    child: SendTab(
+                      sendPath: _transfer.sendPath,
+                      fileSizeBytes: _transfer.sendFileSizeBytes,
+                      folderStats: _transfer.folderStats,
+                      isSending: _transfer.isSending,
+                      isImporting: _transfer.isImporting,
+                      sendTicket: _transfer.sendTicket,
+                      sendStatus: _transfer.sendStatus,
+                      sendProgress: _transfer.sendProgress,
+                      sendError: _transfer.sendError,
+                      peerState: _transfer.peerState,
+                      onPickFile: _pickSendFile,
+                      onPickFolder: _pickSendFolder,
+                      onClearSelection: _transfer.clearSendSelection,
+                      onStartSharing: _transfer.startSharing,
+                      onStopSharing: _transfer.stopSharing,
+                      onCopyTicket: _copyTicket,
+                      onShareTicket: _shareTicket,
+                    ),
                   ),
                 ),
-              ),
-              FTabEntry(
-                label: const Text('Receive'),
-                child: _TabViewport(
-                  child: ReceiveTab(
-                    ticketController: _transfer.ticketController,
-                    destController: _transfer.destController,
-                    isReceiving: _transfer.isReceiving,
-                    receiveStatus: _transfer.receiveStatus,
-                    receiveProgress: _transfer.receiveProgress,
-                    receiveSpeed: _transfer.receiveSpeed,
-                    elapsedTime: _transfer.elapsedTime,
-                    receiveError: _transfer.receiveError,
-                    onPickDestFolder: _pickDestFolder,
-                    onShowStorageInfo: _showStorageInfoDialog,
-                    onStartDownloading: _transfer.startDownloading,
-                    onCancelDownloading: _transfer.cancelDownloading,
+                FTabEntry(
+                  label: const Text('Receive'),
+                  child: _TabViewport(
+                    child: ReceiveTab(
+                      ticketController: _transfer.ticketController,
+                      destController: _transfer.destController,
+                      isReceiving: _transfer.isReceiving,
+                      receiveStatus: _transfer.receiveStatus,
+                      receiveProgress: _transfer.receiveProgress,
+                      receiveSpeed: _transfer.receiveSpeed,
+                      elapsedTime: _transfer.elapsedTime,
+                      receiveError: _transfer.receiveError,
+                      receiveComplete: _transfer.receiveComplete,
+                      receivedFiles: _transfer.receivedFiles,
+                      receivedDestination: _transfer.receivedDestination,
+                      onReceiveAnother: _transfer.dismissReceiveResult,
+                      onPickDestFolder: _pickDestFolder,
+                      onShowStorageInfo: _showStorageInfoDialog,
+                      onStartDownloading: _transfer.startDownloading,
+                      onCancelDownloading: _transfer.cancelDownloading,
+                    ),
                   ),
                 ),
-              ),
-              FTabEntry(
-                label: const Text('Logs'),
-                child: _TabViewport(
-                  child: LogsTab(
-                    logs: _logs.logs,
-                    scrollController: _logsScrollController,
-                    onCopyLogs: _copyLogsToClipboard,
-                    onClearLogs: _clearLogs,
+                FTabEntry(
+                  label: const Text('Logs'),
+                  child: _TabViewport(
+                    child: ListenableBuilder(
+                      listenable: _logs,
+                      builder: (context, _) => LogsTab(
+                        logs: _logs.logs,
+                        scrollController: _logsScrollController,
+                        onCopyLogs: _copyLogsToClipboard,
+                        onClearLogs: _clearLogs,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },

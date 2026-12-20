@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sendme/src/theme/app_theme.dart';
@@ -131,5 +132,63 @@ void main() {
 
     expect(find.text('4 of 4 lines'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('log lines are selectable so a line can be copied', (
+    tester,
+  ) async {
+    await _pumpLogs(tester, _logs(3), 360);
+
+    expect(find.byType(SelectableText), findsNWidgets(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the level filter chip can be activated by a screen reader', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+
+    await _pumpLogs(tester, _logs(2), 360);
+
+    final node = tester.getSemantics(find.bySemanticsLabel('ERROR filter'));
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    semantics.dispose();
+  });
+
+  testWidgets('info lines containing the word error stay out of ERROR filter', (
+    tester,
+  ) async {
+    final logs = [
+      '[INFO][iroh] connection closed without error',
+      '[ERROR][rust_lib_sendme] bind failed',
+    ];
+    await _pumpLogs(tester, logs, 360);
+
+    await tester.tap(find.text('ERROR'));
+    await tester.pump();
+
+    expect(find.text('1 of 2 lines'), findsOneWidget);
+    expect(find.text('[ERROR][rust_lib_sendme] bind failed'), findsOneWidget);
+    expect(
+      find.text('[INFO][iroh] connection closed without error'),
+      findsNothing,
+    );
+  });
+
+  testWidgets('copy and clear actions are disabled when logs are empty', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await _pumpLogs(tester, const [], 360);
+
+    for (final label in ['Copy logs', 'Clear logs']) {
+      final node = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(
+        node.getSemanticsData().hasAction(SemanticsAction.tap),
+        isFalse,
+        reason: label,
+      );
+    }
+    semantics.dispose();
   });
 }

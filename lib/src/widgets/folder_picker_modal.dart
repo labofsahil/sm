@@ -34,6 +34,7 @@ class _FolderPickerModalState extends State<FolderPickerModal>
   String? _errorMessage;
   bool _hasPermission = true;
 
+  final Map<String, Future<FileStat>> _statFutures = {};
   final List<Map<String, String>> _shortcuts = [];
 
   @override
@@ -97,6 +98,11 @@ class _FolderPickerModalState extends State<FolderPickerModal>
     }
 
     String startPath = widget.initialPath ?? '';
+    if (startPath.isNotEmpty &&
+        !await Directory(startPath).exists() &&
+        await File(startPath).exists()) {
+      startPath = File(startPath).parent.path;
+    }
     if (startPath.isEmpty || !await Directory(startPath).exists()) {
       if (Platform.isAndroid &&
           await Directory('/storage/emulated/0/Download').exists()) {
@@ -122,6 +128,7 @@ class _FolderPickerModalState extends State<FolderPickerModal>
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _statFutures.clear();
     });
 
     try {
@@ -460,7 +467,10 @@ class _FolderPickerModalState extends State<FolderPickerModal>
                                 size: 18,
                               )
                             : FutureBuilder<FileStat>(
-                                future: entity.stat(),
+                                future: _statFutures.putIfAbsent(
+                                  entity.path,
+                                  entity.stat,
+                                ),
                                 builder: (context, snapshot) {
                                   if (!snapshot.hasData) {
                                     return const SizedBox.shrink();
@@ -558,6 +568,7 @@ class _ShortcutChip extends StatelessWidget {
       selected: selected,
       label: '$label shortcut',
       excludeSemantics: true,
+      onTap: onPress,
       child: Material(
         color: selected ? AppColors.accent : AppColors.bg,
         borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -617,9 +628,7 @@ class _EntryRow extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                isDir
-                    ? Icons.folder_rounded
-                    : Icons.insert_drive_file_outlined,
+                isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
                 color: isDir ? AppColors.accent : AppColors.faint,
                 size: 20,
               ),

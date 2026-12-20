@@ -44,9 +44,10 @@ Future<void> main() async {
     ),
   );
 
-  ErrorWidget.builder = (details) => const _FatalErrorScreen(
-    message: 'Something went wrong while drawing this screen.',
-  );
+  // A build error can happen above MaterialApp, where there is no
+  // Directionality, MediaQuery or theme to inherit from, so the fallback
+  // supplies everything it needs itself.
+  ErrorWidget.builder = (details) => _BuildErrorFallback(details: details);
 
   runApp(const SendmeBootstrap());
 }
@@ -70,6 +71,9 @@ class _SendmeBootstrapState extends State<SendmeBootstrap> {
   }
 
   void _retry() {
+    // A failed executeRustInitializers() leaves the entrypoint half-built.
+    // Disposing first clears that state so retry runs a full initialization.
+    RustLib.dispose();
     setState(() => _bridge = RustLib.init());
   }
 
@@ -136,11 +140,7 @@ class _BootstrapScreen extends StatelessWidget {
             const SizedBox(height: AppSpace.xs),
             Text('Starting the transfer engine', style: AppText.small),
             const SizedBox(height: AppSpace.xl),
-            const SizedBox(
-              width: 22,
-              height: 22,
-              child: FCircularProgress(),
-            ),
+            const SizedBox(width: 22, height: 22, child: FCircularProgress()),
           ],
         ),
       ),
@@ -159,46 +159,92 @@ class _FatalErrorScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpace.xxl),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: AppColors.dangerSoft,
-                    borderRadius: BorderRadius.circular(AppRadius.card),
-                  ),
-                  child: const Icon(
-                    FLucideIcons.circleAlert,
-                    color: AppColors.danger,
-                    size: 26,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final minHeight = constraints.maxHeight.isFinite
+                ? (constraints.maxHeight - AppSpace.xxl * 2).clamp(
+                    0.0,
+                    double.infinity,
+                  )
+                : 0.0;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(AppSpace.xxl),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: minHeight),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: AppColors.dangerSoft,
+                          borderRadius: BorderRadius.circular(AppRadius.card),
+                        ),
+                        child: const Icon(
+                          FLucideIcons.circleAlert,
+                          color: AppColors.danger,
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpace.lg),
+                      Text(
+                        'Sendme could not start',
+                        textAlign: TextAlign.center,
+                        style: AppText.title,
+                      ),
+                      const SizedBox(height: AppSpace.sm),
+                      Text(
+                        message,
+                        textAlign: TextAlign.center,
+                        style: AppText.small,
+                      ),
+                      if (onRetry != null) ...[
+                        const SizedBox(height: AppSpace.xxl),
+                        FButton(
+                          onPress: onRetry,
+                          child: const Text('Try again'),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(height: AppSpace.lg),
-                Text(
-                  'Sendme could not start',
-                  textAlign: TextAlign.center,
-                  style: AppText.title,
-                ),
-                const SizedBox(height: AppSpace.sm),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: AppText.small,
-                ),
-                if (onRetry != null) ...[
-                  const SizedBox(height: AppSpace.xxl),
-                  FButton(
-                    onPress: onRetry,
-                    child: const Text('Try again'),
-                  ),
-                ],
-              ],
-            ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// The last-resort widget shown when a build throws. It can be inserted above
+/// MaterialApp, so it provides its own text direction, background and sizing
+/// instead of depending on inherited widgets that may not exist yet.
+class _BuildErrorFallback extends StatelessWidget {
+  const _BuildErrorFallback({required this.details});
+
+  final FlutterErrorDetails details;
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: ColoredBox(
+        color: AppColors.bg,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppSpace.xxl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Something went wrong while drawing this screen.',
+                style: AppText.title,
+              ),
+              const SizedBox(height: AppSpace.sm),
+              Text(details.exceptionAsString(), style: AppText.small),
+            ],
           ),
         ),
       ),
