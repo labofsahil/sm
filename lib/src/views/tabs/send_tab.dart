@@ -73,12 +73,7 @@ class SendTab extends StatelessWidget {
     if (fileSizeBytes != null) {
       return StorageService.formatBytes(fileSizeBytes);
     }
-    try {
-      final length = File(sendPath!).lengthSync();
-      return StorageService.formatBytes(length);
-    } on FileSystemException {
-      return 'File';
-    }
+    return 'File';
   }
 
   @override

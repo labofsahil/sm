@@ -293,10 +293,17 @@ class _DashboardPageState extends State<DashboardPage> {
       listenable: _transfer,
       builder: (context, _) {
         final (statusLabel, tone) = _status;
-        return SafeArea(
-          child: FScaffold(
-            header: _DashboardHeader(label: statusLabel, tone: tone),
-            childPad: false,
+        return FScaffold(
+          // Keep FScaffold outside SafeArea so its background paints behind the
+          // status bar, display cutouts, and bottom navigation bar instead of
+          // exposing an unpainted black window strip.
+          header: SafeArea(
+            bottom: false,
+            child: _DashboardHeader(label: statusLabel, tone: tone),
+          ),
+          childPad: false,
+          child: SafeArea(
+            top: false,
             child: FTabs(
               control: _tabs,
               expands: true,
