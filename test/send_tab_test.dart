@@ -21,6 +21,7 @@ Widget _tab({
   void Function(String)? onCopy,
   VoidCallback? onPickFile,
   VoidCallback? onPickFolder,
+  VoidCallback? onRetryFileSize,
   SendPeerState peerState = SendPeerState.waiting,
   String? status,
 }) {
@@ -46,6 +47,7 @@ Widget _tab({
         onStopSharing: () {},
         onCopyTicket: onCopy ?? (_) {},
         onShareTicket: (_) {},
+        onRetryFileSize: onRetryFileSize,
       ),
     ),
   );
@@ -279,4 +281,41 @@ void main() {
 
     expect(find.byIcon(FLucideIcons.folder), findsOneWidget);
   });
+
+  testWidgets(
+    'rebuilding with a missing file size retries the lookup asynchronously',
+    (tester) async {
+      var retries = 0;
+
+      await _pumpTab(
+        tester,
+        _tab(
+          sendPath: '/tmp/temporarily-unreadable.bin',
+          onRetryFileSize: () => retries++,
+        ),
+      );
+      expect(find.text('File'), findsOneWidget);
+      expect(retries, 1);
+
+      await _pumpTab(
+        tester,
+        _tab(
+          sendPath: '/tmp/temporarily-unreadable.bin',
+          onRetryFileSize: () => retries++,
+        ),
+      );
+      expect(retries, 2);
+
+      await _pumpTab(
+        tester,
+        _tab(
+          sendPath: '/tmp/temporarily-unreadable.bin',
+          fileSizeBytes: 4096,
+          onRetryFileSize: () => retries++,
+        ),
+      );
+      expect(find.text('4.00 KB'), findsOneWidget);
+      expect(retries, 2);
+    },
+  );
 }

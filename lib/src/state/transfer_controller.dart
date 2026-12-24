@@ -36,6 +36,7 @@ class TransferController extends ChangeNotifier {
   // Send state
   int _sendGeneration = 0;
   int _sendSelectionGeneration = 0;
+  int? _resolvingSendFileSizeGeneration;
 
   /// Monotonic counter incremented on every send selection change.
   int get sendSelectionGeneration => _sendSelectionGeneration;
@@ -112,7 +113,22 @@ class TransferController extends ChangeNotifier {
     _sendFileSizeBytes = null;
     _folderStats = null;
     _sendError = null;
+    _resolvingSendFileSizeGeneration = selectionGeneration;
     notifyListeners();
+    unawaited(_resolveSendFileSize(path, selectionGeneration));
+  }
+
+  /// Retries resolving the selected file's byte size asynchronously if an
+  /// earlier lookup failed and no lookup is already in flight.
+  void retrySendFileSize() {
+    if (_disposed) return;
+    final path = _sendPath;
+    if (path == null || _folderStats != null || _sendFileSizeBytes != null) {
+      return;
+    }
+    if (_resolvingSendFileSizeGeneration == _sendSelectionGeneration) return;
+    final selectionGeneration = _sendSelectionGeneration;
+    _resolvingSendFileSizeGeneration = selectionGeneration;
     unawaited(_resolveSendFileSize(path, selectionGeneration));
   }
 
@@ -126,7 +142,12 @@ class TransferController extends ChangeNotifier {
       _sendFileSizeBytes = length;
       notifyListeners();
     } catch (_) {
-      // File may be virtual or temporarily unreadable; SendTab falls back cleanly.
+      // File may be virtual or temporarily unreadable; SendTab falls back
+      // cleanly and retries on subsequent rebuilds.
+    } finally {
+      if (!_disposed && selectionGeneration == _sendSelectionGeneration) {
+        _resolvingSendFileSizeGeneration = null;
+      }
     }
   }
 
@@ -134,6 +155,7 @@ class TransferController extends ChangeNotifier {
   void selectSendFolder(String path, FolderStats stats) {
     if (_disposed) return;
     _sendSelectionGeneration++;
+    _resolvingSendFileSizeGeneration = null;
     _sendPath = path;
     _sendFileSizeBytes = null;
     _folderStats = stats;
@@ -144,6 +166,7 @@ class TransferController extends ChangeNotifier {
   void clearSendSelection() {
     if (_disposed) return;
     _sendSelectionGeneration++;
+    _resolvingSendFileSizeGeneration = null;
     _sendPath = null;
     _sendFileSizeBytes = null;
     _folderStats = null;

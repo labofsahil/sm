@@ -32,6 +32,7 @@ class SendTab extends StatelessWidget {
     required this.onStopSharing,
     required this.onCopyTicket,
     required this.onShareTicket,
+    this.onRetryFileSize,
   });
 
   final String? sendPath;
@@ -51,6 +52,7 @@ class SendTab extends StatelessWidget {
   final VoidCallback onStopSharing;
   final void Function(String ticket) onCopyTicket;
   final void Function(String ticket) onShareTicket;
+  final VoidCallback? onRetryFileSize;
 
   String? get _name {
     final path = sendPath;
@@ -78,6 +80,15 @@ class SendTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final retryFileSize = onRetryFileSize;
+    if (sendPath != null &&
+        folderStats == null &&
+        fileSizeBytes == null &&
+        retryFileSize != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) retryFileSize();
+      });
+    }
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         AppSpace.xl,

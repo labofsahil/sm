@@ -329,6 +329,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       onStopSharing: _transfer.stopSharing,
                       onCopyTicket: _copyTicket,
                       onShareTicket: _shareTicket,
+                      onRetryFileSize: _transfer.retrySendFileSize,
                     ),
                   ),
                 ),
