@@ -6,12 +6,12 @@ This repository is an Android Sendme client built with Flutter, with a Rust
 backend based on upstream `n0-computer/sendme`. It uses
 `fzyzcjy/flutter_rust_bridge` to connect the Dart UI to Rust transfer APIs.
 `lib/main.dart` initializes the bridge and launches the app. UI code lives in
-`lib/src/views/`, `widgets/`, and `theme/`; models and storage helpers live in
-`models/` and `services/`. Rust transfer APIs and logging utilities live in
-`rust/src/api/`. `lib/src/rust/` and `rust/src/frb_generated.rs` contain generated
-bindings. `rust_builder/` integrates native builds through Cargokit.
-Platform folders contain runner configuration and platform assets; no custom
-Flutter asset bundle is currently declared. `integration_test/` contains the
+`lib/src/views/`, `widgets/`, and `theme/`; controllers and storage helpers
+live in `state/` and `services/`. Rust transfer APIs and logging utilities live
+in `rust/src/api/`. `lib/src/rust/` and `rust/src/frb_generated.rs` contain
+generated bindings. `rust_builder/` integrates native builds through Cargokit.
+Platform folders contain runner configuration and platform assets; bundled
+typefaces live in `assets/google_fonts/`. `integration_test/` contains the
 dashboard startup test; `test_driver/` contains its driver.
 
 ## Build, Test, and Development Commands
