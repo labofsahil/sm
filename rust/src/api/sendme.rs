@@ -745,22 +745,18 @@ async fn start_receive_inner(
             while let Some(item) = stream.next().await {
                 match item {
                     GetProgressItem::Progress(offset) => {
-                        let pct = if total_size > 0 {
-                            (offset as f64 / total_size as f64) * 100.0
-                        } else {
-                            0.0
-                        };
-                        if pct >= last_pct + 5.0 || offset == total_size {
+                        let (bytes_downloaded, pct) = download_progress_values(offset, total_size);
+                        if pct >= last_pct + 5.0 || bytes_downloaded == total_size {
                             debug!(
                                 "[RECV] Download progress: {:.1}% ({}/{})",
-                                pct, offset, total_size
+                                pct, bytes_downloaded, total_size
                             );
                             last_pct = pct;
                         }
                         reporter.report(ReceiveProgress::Downloading {
-                            bytes_downloaded: offset,
+                            bytes_downloaded,
                             total_bytes: total_size,
-                            percentage: pct.min(100.0),
+                            percentage: pct,
                         });
                     }
                     GetProgressItem::Done(value) => {
@@ -1137,6 +1133,17 @@ impl Drop for PendingExport {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+fn download_progress_values(offset: u64, total_size: u64) -> (u64, f64) {
+    if total_size == 0 {
+        return (0, 0.0);
+    }
+    // `GetProgressItem::Progress` can slightly exceed the sum of child sizes
+    // due to framing/verification bytes; clamp both values for display.
+    let bytes_downloaded = offset.min(total_size);
+    let pct = ((bytes_downloaded as f64 / total_size as f64) * 100.0).min(100.0);
+    (bytes_downloaded, pct)
 }
 
 fn sum_sizes(mut sizes: impl Iterator<Item = u64>) -> anyhow::Result<u64> {
@@ -1599,6 +1606,13 @@ mod tests {
     fn test_size_overflow() {
         assert_eq!(sum_sizes([10, 20].into_iter()).unwrap(), 30);
         assert!(sum_sizes([u64::MAX, 1].into_iter()).is_err());
+    }
+
+    #[test]
+    fn test_download_progress_values_clamps_overhead_and_zero_total() {
+        assert_eq!(download_progress_values(500, 0), (0, 0.0));
+        assert_eq!(download_progress_values(250, 1000), (250, 25.0));
+        assert_eq!(download_progress_values(507_917, 507_405), (507_405, 100.0));
     }
 
     #[tokio::test]

@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sendme/main.dart';
 import 'package:sendme/src/rust/api/sendme.dart';
@@ -94,6 +96,17 @@ void main() {
 
     expect(tester.getTopLeft(find.text('Sendme')).dy, greaterThanOrEqualTo(24));
     expect(tester.getTopLeft(find.text('Idle')).dy, greaterThanOrEqualTo(24));
+
+    // FScaffold must extend behind the status bar so its background paints the
+    // top inset instead of leaving an unpainted black strip.
+    expect(tester.getTopLeft(find.byType(FScaffold)).dy, 0);
+    final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.descendant(
+        of: find.byType(FScaffold),
+        matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+      ),
+    );
+    expect(region.value, AppTheme.systemOverlayStyle);
 
     await _dispose(tester);
   });

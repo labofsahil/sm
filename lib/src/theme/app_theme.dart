@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -140,6 +141,18 @@ abstract final class AppText {
 /// Material surfaces (bottom sheets, dialogs, snackbars and the native picker
 /// wrappers) follow the same tokens as the Forui widgets.
 abstract final class AppTheme {
+  /// Shared edge-to-edge bar styling so [SystemChrome] and [FScaffold] never
+  /// disagree about icon brightness or system bar contrast scrims.
+  static const SystemUiOverlayStyle systemOverlayStyle = SystemUiOverlayStyle(
+    statusBarColor: Color(0x00000000),
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
+    systemNavigationBarColor: Color(0x00000000),
+    systemNavigationBarIconBrightness: Brightness.dark,
+    systemStatusBarContrastEnforced: false,
+    systemNavigationBarContrastEnforced: false,
+  );
+
   static ThemeData get light {
     final scheme =
         ColorScheme.fromSeed(

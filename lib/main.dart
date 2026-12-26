@@ -33,16 +33,7 @@ Future<void> main() async {
   }
 
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Color(0x00000000),
-      statusBarIconBrightness: Brightness.dark,
-      statusBarBrightness: Brightness.light,
-      systemNavigationBarColor: AppColors.bg,
-      systemNavigationBarIconBrightness: Brightness.dark,
-      systemNavigationBarContrastEnforced: false,
-    ),
-  );
+  SystemChrome.setSystemUIOverlayStyle(AppTheme.systemOverlayStyle);
 
   // A build error can happen above MaterialApp, where there is no
   // Directionality, MediaQuery or theme to inherit from, so the fallback
@@ -233,18 +224,20 @@ class _BuildErrorFallback extends StatelessWidget {
       textDirection: TextDirection.ltr,
       child: ColoredBox(
         color: AppColors.bg,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppSpace.xxl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Something went wrong while drawing this screen.',
-                style: AppText.title,
-              ),
-              const SizedBox(height: AppSpace.sm),
-              Text(details.exceptionAsString(), style: AppText.small),
-            ],
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpace.xxl),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Something went wrong while drawing this screen.',
+                  style: AppText.title,
+                ),
+                const SizedBox(height: AppSpace.sm),
+                Text(details.exceptionAsString(), style: AppText.small),
+              ],
+            ),
           ),
         ),
       ),

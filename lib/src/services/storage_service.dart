@@ -47,19 +47,6 @@ class StorageService {
     } catch (_) {}
   }
 
-  /// Launch Android system intent to open a folder.
-  static Future<bool> openFolder(String path) async {
-    if (!Platform.isAndroid) return false;
-    try {
-      final bool? success = await _channel.invokeMethod<bool>('openFolder', {
-        'path': path,
-      });
-      return success ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
   /// Resolves the platform Sendme folder downloads are saved into by default.
   ///
   /// On Android the public `Download/Sendme` folder wins when it accepts

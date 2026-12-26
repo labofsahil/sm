@@ -128,4 +128,42 @@ void main() {
       expect(transfer.sendPath, isNull);
     },
   );
+
+  test(
+    'retrySendFileSize recovers file size after a failed lookup without reselection',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('sendme-retry-size-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/later.bin');
+
+      final transfer = _controller();
+      addTearDown(transfer.dispose);
+
+      var notifications = 0;
+      transfer.addListener(() => notifications++);
+
+      transfer.selectSendFile(file.path);
+      expect(notifications, 1);
+
+      // Let the initial lookup fail against the missing file; failure must not
+      // trigger a rebuild notification loop.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(transfer.sendFileSizeBytes, isNull);
+      expect(notifications, 1);
+
+      // Once the file becomes readable, retrying recovers its size without
+      // reselecting, and duplicate calls while in flight do not double-notify.
+      file.writeAsBytesSync(List.filled(4321, 7));
+      transfer.retrySendFileSize();
+      transfer.retrySendFileSize();
+
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (transfer.sendFileSizeBytes == null &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(transfer.sendFileSizeBytes, 4321);
+      expect(notifications, 2);
+    },
+  );
 }
