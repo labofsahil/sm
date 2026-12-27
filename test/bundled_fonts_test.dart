@@ -10,11 +10,7 @@ const _variants = [
   'Inter-Medium.ttf',
   'Inter-SemiBold.ttf',
   'Inter-Bold.ttf',
-  'Inter-ExtraBold.ttf',
-  'Inter-Black.ttf',
   'Outfit-Bold.ttf',
-  'Outfit-ExtraBold.ttf',
-  'Outfit-Black.ttf',
   'RobotoMono-Regular.ttf',
 ];
 

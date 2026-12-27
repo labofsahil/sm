@@ -49,7 +49,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Sendme'), findsOneWidget);
     expect(find.text('Idle'), findsOneWidget);
-    expect(find.text('Pick the file, then show the code.'), findsOneWidget);
+    expect(find.text('Pick files, then show the code.'), findsOneWidget);
 
     await _dispose(tester);
   });
@@ -72,7 +72,7 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Pick the file, then show the code.'), findsOneWidget);
+    expect(find.text('Pick files, then show the code.'), findsOneWidget);
 
     await _dispose(tester);
   });
@@ -131,16 +131,16 @@ void main() {
     tester,
   ) async {
     final previous = FilePickerPlatform.instance;
-    final completer = Completer<PlatformFile?>();
+    final completer = Completer<List<PlatformFile>>();
     final fakePicker = _PendingFilePicker(completer);
     FilePickerPlatform.instance = fakePicker;
     addTearDown(() => FilePickerPlatform.instance = previous);
 
     await _pumpDashboard(tester);
 
-    await tester.tap(find.text('Choose a file'));
+    await tester.tap(find.text('Choose files'));
     await tester.pump();
-    await tester.tap(find.text('Choose a file'));
+    await tester.tap(find.text('Choose files'));
     await tester.pump();
     expect(fakePicker.pickCalls, 1);
 
@@ -155,7 +155,7 @@ void main() {
     await tester.tap(find.byTooltip('Close folder picker'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    completer.complete(null);
+    completer.complete(const []);
     await tester.pump();
 
     await _dispose(tester);
@@ -212,11 +212,11 @@ void main() {
 class _PendingFilePicker extends FilePickerPlatform {
   _PendingFilePicker(this._completer);
 
-  final Completer<PlatformFile?> _completer;
+  final Completer<List<PlatformFile>> _completer;
   int pickCalls = 0;
 
   @override
-  Future<PlatformFile?> pickFile({
+  Future<List<PlatformFile>> pickFiles({
     String? dialogTitle,
     String? initialDirectory,
     FileType type = FileType.any,
@@ -251,9 +251,6 @@ class _FakeLogRustApi implements RustLibApi {
   Future<void> crateApiSendmeCancelReceive() async {}
 
   @override
-  String crateApiSimpleGreet({required String name}) => 'Hello $name';
-
-  @override
   Future<void> crateApiSimpleInitApp() async {}
 
   @override
@@ -268,7 +265,7 @@ class _FakeLogRustApi implements RustLibApi {
 
   @override
   Stream<SendProgress> crateApiSendmeStartSend({
-    required String path,
+    required List<String> paths,
     required String tempDir,
   }) => const Stream.empty();
 

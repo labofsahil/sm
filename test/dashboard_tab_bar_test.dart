@@ -55,7 +55,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
       final headline = tester.getSize(
-        find.text('Pick the file, then show the code.'),
+        find.text('Pick files, then show the code.'),
       );
       expect(headline.width, lessThanOrEqualTo(600));
 
@@ -66,13 +66,13 @@ void main() {
   testWidgets('tapping a tab switches the visible section', (tester) async {
     await _pumpAt(tester, 360);
 
-    expect(find.text('Pick the file, then show the code.'), findsOneWidget);
+    expect(find.text('Pick files, then show the code.'), findsOneWidget);
 
     await tester.tap(find.text('Receive'));
     await tester.pumpAndSettle();
 
     expect(find.text('Paste the code the other phone shows.'), findsOneWidget);
-    expect(find.text('Pick the file, then show the code.'), findsNothing);
+    expect(find.text('Pick files, then show the code.'), findsNothing);
 
     await _dispose(tester);
   });

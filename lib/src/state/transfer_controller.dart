@@ -7,6 +7,44 @@ import 'package:path_provider/path_provider.dart';
 import '../rust/api/sendme.dart';
 import '../services/storage_service.dart';
 
+/// One file or folder queued for sharing in the Send tab.
+@immutable
+class SendSelectionItem {
+  const SendSelectionItem({
+    required this.path,
+    required this.name,
+    required this.isFolder,
+    this.sizeBytes,
+    this.fileCount,
+  });
+
+  final String path;
+  final String name;
+  final bool isFolder;
+  final int? sizeBytes;
+  final int? fileCount;
+
+  SendSelectionItem copyWith({int? sizeBytes, int? fileCount}) {
+    return SendSelectionItem(
+      path: path,
+      name: name,
+      isFolder: isFolder,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+      fileCount: fileCount ?? this.fileCount,
+    );
+  }
+}
+
+/// Extracts the display basename from a file or folder path.
+String sendItemName(String path) {
+  final trimmed = path.endsWith(Platform.pathSeparator) && path.length > 1
+      ? path.substring(0, path.length - 1)
+      : path;
+  final segments = trimmed.split(Platform.pathSeparator);
+  final last = segments.isEmpty ? '' : segments.last;
+  return last.isEmpty ? trimmed : last;
+}
+
 /// Owns the send and receive transfer state machines plus their speed and
 /// elapsed-time metrics. The dashboard renders whatever this exposes and
 /// forwards user intents to [startSharing], [stopSharing],
@@ -36,13 +74,13 @@ class TransferController extends ChangeNotifier {
   // Send state
   int _sendGeneration = 0;
   int _sendSelectionGeneration = 0;
-  int? _resolvingSendFileSizeGeneration;
+  int _nextSizeLookupToken = 0;
+  final Map<String, int> _sizeLookupTokens = <String, int>{};
 
   /// Monotonic counter incremented on every send selection change.
   int get sendSelectionGeneration => _sendSelectionGeneration;
-  String? _sendPath;
-  int? _sendFileSizeBytes;
-  FolderStats? _folderStats;
+  final List<SendSelectionItem> _sendItems = [];
+  List<SendSelectionItem> _sendItemsSnapshot = const [];
   bool _isSending = false;
   bool _isImporting = false;
   String? _sendTicket;
@@ -71,6 +109,7 @@ class TransferController extends ChangeNotifier {
   DateTime? _receiveStartTime;
   DateTime? _lastSpeedCalcTime;
   BigInt _lastDownloadedBytes = BigInt.zero;
+  bool _hasSpeedSample = false;
   String? _receiveSpeed;
   String? _elapsedTime;
   Timer? _metricsTimer;
@@ -78,9 +117,8 @@ class TransferController extends ChangeNotifier {
   bool _disposed = false;
 
   // Send getters
-  String? get sendPath => _sendPath;
-  int? get sendFileSizeBytes => _sendFileSizeBytes;
-  FolderStats? get folderStats => _folderStats;
+  List<SendSelectionItem> get sendItems => _sendItemsSnapshot;
+  bool get hasSendSelection => _sendItems.isNotEmpty;
   bool get isSending => _isSending;
   bool get isImporting => _isImporting;
 
@@ -105,72 +143,113 @@ class TransferController extends ChangeNotifier {
   BigInt get receivedFiles => _receivedFiles;
   String get receivedDestination => _receivedDestination;
 
-  /// Sets a picked send file selection and loads its byte size asynchronously.
-  void selectSendFile(String path) {
-    if (_disposed) return;
-    final selectionGeneration = ++_sendSelectionGeneration;
-    _sendPath = path;
-    _sendFileSizeBytes = null;
-    _folderStats = null;
-    _sendError = null;
-    _resolvingSendFileSizeGeneration = selectionGeneration;
-    notifyListeners();
-    unawaited(_resolveSendFileSize(path, selectionGeneration));
+  void _refreshSendItemsSnapshot() {
+    _sendItemsSnapshot = List<SendSelectionItem>.unmodifiable(_sendItems);
   }
 
-  /// Retries resolving the selected file's byte size asynchronously if an
-  /// earlier lookup failed and no lookup is already in flight.
-  void retrySendFileSize() {
+  /// Appends one or more picked file paths (deduplicating against existing
+  /// selections) and resolves their byte sizes asynchronously.
+  void addSendFiles(Iterable<String> paths) {
     if (_disposed) return;
-    final path = _sendPath;
-    if (path == null || _folderStats != null || _sendFileSizeBytes != null) {
-      return;
+    final existing = _sendItems.map((item) => item.path).toSet();
+    final addedPaths = <String>[];
+    for (final rawPath in paths) {
+      final path = rawPath.trim();
+      if (path.isEmpty || path == '/' || path == '\\') continue;
+      if (!existing.add(path)) continue;
+      _sendItems.add(
+        SendSelectionItem(
+          path: path,
+          name: sendItemName(path),
+          isFolder: false,
+        ),
+      );
+      addedPaths.add(path);
     }
-    if (_resolvingSendFileSizeGeneration == _sendSelectionGeneration) return;
-    final selectionGeneration = _sendSelectionGeneration;
-    _resolvingSendFileSizeGeneration = selectionGeneration;
-    unawaited(_resolveSendFileSize(path, selectionGeneration));
+    if (addedPaths.isEmpty) return;
+    _sendSelectionGeneration++;
+    _sendError = null;
+    _refreshSendItemsSnapshot();
+    notifyListeners();
+    for (final path in addedPaths) {
+      unawaited(_resolveSendFileSize(path));
+    }
   }
 
-  Future<void> _resolveSendFileSize(
-    String path,
-    int selectionGeneration,
-  ) async {
+  /// Retries resolving byte sizes for any selected files whose size lookup
+  /// previously failed and is not already in flight.
+  void retrySendFileSizes() {
+    if (_disposed) return;
+    for (final item in _sendItems) {
+      if (item.isFolder || item.sizeBytes != null) continue;
+      if (_sizeLookupTokens.containsKey(item.path)) continue;
+      unawaited(_resolveSendFileSize(item.path));
+    }
+  }
+
+  Future<void> _resolveSendFileSize(String path) async {
+    final token = ++_nextSizeLookupToken;
+    _sizeLookupTokens[path] = token;
     try {
       final length = await File(path).length();
-      if (_disposed || selectionGeneration != _sendSelectionGeneration) return;
-      _sendFileSizeBytes = length;
+      if (_disposed || _sizeLookupTokens[path] != token) return;
+      final index = _sendItems.indexWhere((item) => item.path == path);
+      if (index == -1) return;
+      _sendItems[index] = _sendItems[index].copyWith(sizeBytes: length);
+      _refreshSendItemsSnapshot();
       notifyListeners();
     } catch (_) {
       // File may be virtual or temporarily unreadable; SendTab falls back
       // cleanly and retries on subsequent rebuilds.
     } finally {
-      if (!_disposed && selectionGeneration == _sendSelectionGeneration) {
-        _resolvingSendFileSizeGeneration = null;
+      if (!_disposed && _sizeLookupTokens[path] == token) {
+        _sizeLookupTokens.remove(path);
       }
     }
   }
 
-  /// Sets a picked send folder selection with its inspected stats.
-  void selectSendFolder(String path, FolderStats stats) {
+  /// Appends a picked folder selection with its inspected stats, skipping
+  /// duplicates already present in the batch.
+  void addSendFolder(String path, FolderStats stats) {
     if (_disposed) return;
+    final trimmed = path.trim();
+    if (trimmed.isEmpty || trimmed == '/' || trimmed == '\\') return;
+    if (_sendItems.any((item) => item.path == trimmed)) return;
     _sendSelectionGeneration++;
-    _resolvingSendFileSizeGeneration = null;
-    _sendPath = path;
-    _sendFileSizeBytes = null;
-    _folderStats = stats;
+    _sendItems.add(
+      SendSelectionItem(
+        path: trimmed,
+        name: sendItemName(trimmed),
+        isFolder: true,
+        sizeBytes: stats.totalBytes,
+        fileCount: stats.fileCount,
+      ),
+    );
     _sendError = null;
+    _refreshSendItemsSnapshot();
+    notifyListeners();
+  }
+
+  /// Removes a single queued file or folder from the current send batch.
+  void removeSendItem(String path) {
+    if (_disposed) return;
+    final index = _sendItems.indexWhere((item) => item.path == path);
+    if (index == -1) return;
+    _sendItems.removeAt(index);
+    _sizeLookupTokens.remove(path);
+    _sendSelectionGeneration++;
+    _sendError = null;
+    _refreshSendItemsSnapshot();
     notifyListeners();
   }
 
   void clearSendSelection() {
     if (_disposed) return;
     _sendSelectionGeneration++;
-    _resolvingSendFileSizeGeneration = null;
-    _sendPath = null;
-    _sendFileSizeBytes = null;
-    _folderStats = null;
+    _sizeLookupTokens.clear();
+    _sendItems.clear();
     _sendError = null;
+    _refreshSendItemsSnapshot();
     notifyListeners();
   }
 
@@ -183,10 +262,15 @@ class TransferController extends ChangeNotifier {
   Future<void> startSharing() async {
     if (_isSending) return;
     final generation = ++_sendGeneration;
-    final path = _sendPath;
-    if (path == null || path == '/' || path == '\\') {
+    if (_sendItems.isEmpty) {
+      _sendError = 'Select at least one file or folder to share.';
+      notifyListeners();
+      return;
+    }
+    final paths = _sendItems.map((item) => item.path).toList(growable: false);
+    if (paths.any((path) => path.isEmpty || path == '/' || path == '\\')) {
       _sendError =
-          'Cannot share root directory. Please select a valid file or folder.';
+          'Cannot share root directory. Please select valid files or folders.';
       notifyListeners();
       return;
     }
@@ -203,7 +287,7 @@ class TransferController extends ChangeNotifier {
     try {
       final temp = await getTemporaryDirectory();
       if (_disposed || generation != _sendGeneration) return;
-      _sendSub = startSend(path: path, tempDir: temp.path).listen(
+      _sendSub = startSend(paths: paths, tempDir: temp.path).listen(
         (progress) {
           if (_disposed || generation != _sendGeneration) return;
           progress.when(
@@ -537,11 +621,13 @@ class TransferController extends ChangeNotifier {
     final now = DateTime.now();
     if (_lastSpeedCalcTime == null) return;
     final msDiff = now.difference(_lastSpeedCalcTime!).inMilliseconds;
-    if (msDiff >= 800) {
+    final minWindowMs = _hasSpeedSample ? 600 : 200;
+    if (msDiff >= minWindowMs) {
       final bytesDiff = bytesDownloaded - _lastDownloadedBytes;
       if (bytesDiff >= BigInt.zero && msDiff > 0) {
         final bytesPerSec = bytesDiff.toDouble() / (msDiff / 1000.0);
         _receiveSpeed = formatTransferSpeed(bytesPerSec);
+        _hasSpeedSample = true;
       }
       _lastSpeedCalcTime = now;
       _lastDownloadedBytes = bytesDownloaded;
@@ -553,6 +639,7 @@ class TransferController extends ChangeNotifier {
     _receiveStartTime = DateTime.now();
     _lastSpeedCalcTime = DateTime.now();
     _lastDownloadedBytes = BigInt.zero;
+    _hasSpeedSample = false;
     _receiveSpeed = '0 B/s';
     _elapsedTime = '00:00';
 

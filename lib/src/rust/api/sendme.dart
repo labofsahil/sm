@@ -8,23 +8,25 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'sendme.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `canonicalized_path_to_string`, `export_with_progress`, `get_export_path`, `import_with_progress`, `new`, `start_receive_inner`, `start_send_inner`, `sum_sizes`, `validate_path_component`
+// These functions are ignored because they are not marked as `pub`: `allocate_unique_name`, `cancel_receive_up_to`, `canonicalized_path_to_string`, `clear_active_receive`, `collect_files_for_import`, `download_progress_values`, `export_with_progress_interval`, `export_with_progress`, `get_export_path`, `import_with_progress`, `is_cancelled`, `new`, `peer_state_from`, `record_peer_left`, `start_receive_inner`, `start_send_inner`, `stop_send_up_to`, `sum_sizes`, `validate_path_component`, `wait_cancelled`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PeerWatch`, `PendingExport`, `ReceiveSession`, `SendSession`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `accept`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `shutdown`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `accept`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `shutdown`
 // These functions are ignored (category: IgnoreBecauseNotAllowedOwner): `report`, `report`
 
 /// Whether the other phone has joined the send session that is running now.
 SendPeerState sendPeerState() =>
     RustLib.instance.api.crateApiSendmeSendPeerState();
 
-/// Start sharing a file or directory over Iroh P2P.
+/// Start sharing one or more files or directories over Iroh P2P.
 ///
 /// Streams [`SendProgress`] updates to Dart via `sink`.
 Stream<SendProgress> startSend({
-  required String path,
+  required List<String> paths,
   required String tempDir,
-}) =>
-    RustLib.instance.api.crateApiSendmeStartSend(path: path, tempDir: tempDir);
+}) => RustLib.instance.api.crateApiSendmeStartSend(
+  paths: paths,
+  tempDir: tempDir,
+);
 
 /// Stop an active send session, shutdown the router, and reclaim temporary blob storage.
 Future<void> stopSend() => RustLib.instance.api.crateApiSendmeStopSend();

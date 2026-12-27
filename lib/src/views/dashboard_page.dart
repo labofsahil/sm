@@ -72,17 +72,21 @@ class _DashboardPageState extends State<DashboardPage> {
     super.dispose();
   }
 
-  Future<void> _pickSendFile() async {
+  Future<void> _pickSendFiles() async {
     if (_pickingSendFile) return;
     _pickingSendFile = true;
     try {
-      final file = await FilePicker.pickFile();
-      final path = file?.path;
-      if (path != null) {
-        _transfer.selectSendFile(path);
+      final files = await FilePicker.pickFiles();
+      final paths = files
+          .map((file) => file.path)
+          .whereType<String>()
+          .where((path) => path.isNotEmpty)
+          .toList(growable: false);
+      if (paths.isNotEmpty) {
+        _transfer.addSendFiles(paths);
       }
     } catch (e) {
-      _transfer.reportSendError('Could not open that file: $e');
+      _transfer.reportSendError('Could not open those files: $e');
     } finally {
       _pickingSendFile = false;
     }
@@ -103,7 +107,9 @@ class _DashboardPageState extends State<DashboardPage> {
       if (!mounted) return;
       final selectedPath = await FolderPickerModal.show(
         context,
-        initialPath: _transfer.sendPath,
+        initialPath: _transfer.sendItems.isNotEmpty
+            ? _transfer.sendItems.last.path
+            : null,
       );
       if (selectedPath != null && selectedPath.isNotEmpty) {
         if (selectedPath == '/' || selectedPath == '\\') {
@@ -122,7 +128,7 @@ class _DashboardPageState extends State<DashboardPage> {
             _transfer.sendSelectionGeneration != selectionGeneration) {
           return;
         }
-        _transfer.selectSendFolder(selectedPath, stats);
+        _transfer.addSendFolder(selectedPath, stats);
       }
     } catch (e) {
       _transfer.reportSendError('Could not read that folder: $e');
@@ -312,9 +318,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   label: const Text('Send'),
                   child: _TabViewport(
                     child: SendTab(
-                      sendPath: _transfer.sendPath,
-                      fileSizeBytes: _transfer.sendFileSizeBytes,
-                      folderStats: _transfer.folderStats,
+                      sendItems: _transfer.sendItems,
                       isSending: _transfer.isSending,
                       isImporting: _transfer.isImporting,
                       sendTicket: _transfer.sendTicket,
@@ -322,14 +326,15 @@ class _DashboardPageState extends State<DashboardPage> {
                       sendProgress: _transfer.sendProgress,
                       sendError: _transfer.sendError,
                       peerState: _transfer.peerState,
-                      onPickFile: _pickSendFile,
+                      onPickFiles: _pickSendFiles,
                       onPickFolder: _pickSendFolder,
+                      onRemoveItem: _transfer.removeSendItem,
                       onClearSelection: _transfer.clearSendSelection,
                       onStartSharing: _transfer.startSharing,
                       onStopSharing: _transfer.stopSharing,
                       onCopyTicket: _copyTicket,
                       onShareTicket: _shareTicket,
-                      onRetryFileSize: _transfer.retrySendFileSize,
+                      onRetryFileSizes: _transfer.retrySendFileSizes,
                     ),
                   ),
                 ),

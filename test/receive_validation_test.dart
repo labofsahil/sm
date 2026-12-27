@@ -105,32 +105,39 @@ void main() {
   );
 
   test(
-    'selectSendFile resolves file size asynchronously and clears cleanly',
+    'addSendFiles deduplicates paths, resolves sizes asynchronously, and removes items cleanly',
     () async {
       final dir = Directory.systemTemp.createTempSync('sendme-size-');
       addTearDown(() => dir.deleteSync(recursive: true));
-      final file = File('${dir.path}/sample.bin')
+      final first = File('${dir.path}/sample.bin')
         ..writeAsBytesSync(List.filled(1234, 1));
+      final second = File('${dir.path}/notes.txt')
+        ..writeAsBytesSync(List.filled(56, 2));
 
       final transfer = _controller();
       addTearDown(transfer.dispose);
 
-      transfer.selectSendFile(file.path);
+      transfer.addSendFiles([first.path, first.path, second.path]);
+      expect(transfer.sendItems.length, 2);
+
       final deadline = DateTime.now().add(const Duration(seconds: 2));
-      while (transfer.sendFileSizeBytes == null &&
+      while (transfer.sendItems.any((item) => item.sizeBytes == null) &&
           DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect(transfer.sendFileSizeBytes, 1234);
+      expect(transfer.sendItems[0].sizeBytes, 1234);
+      expect(transfer.sendItems[1].sizeBytes, 56);
+
+      transfer.removeSendItem(first.path);
+      expect(transfer.sendItems.map((i) => i.path), [second.path]);
 
       transfer.clearSendSelection();
-      expect(transfer.sendFileSizeBytes, isNull);
-      expect(transfer.sendPath, isNull);
+      expect(transfer.sendItems, isEmpty);
     },
   );
 
   test(
-    'retrySendFileSize recovers file size after a failed lookup without reselection',
+    'retrySendFileSizes recovers file size after a failed lookup without reselection',
     () async {
       final dir = Directory.systemTemp.createTempSync('sendme-retry-size-');
       addTearDown(() => dir.deleteSync(recursive: true));
@@ -142,28 +149,38 @@ void main() {
       var notifications = 0;
       transfer.addListener(() => notifications++);
 
-      transfer.selectSendFile(file.path);
+      transfer.addSendFiles([file.path]);
       expect(notifications, 1);
 
       // Let the initial lookup fail against the missing file; failure must not
       // trigger a rebuild notification loop.
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(transfer.sendFileSizeBytes, isNull);
+      expect(transfer.sendItems.single.sizeBytes, isNull);
       expect(notifications, 1);
 
       // Once the file becomes readable, retrying recovers its size without
       // reselecting, and duplicate calls while in flight do not double-notify.
       file.writeAsBytesSync(List.filled(4321, 7));
-      transfer.retrySendFileSize();
-      transfer.retrySendFileSize();
+      transfer.retrySendFileSizes();
+      transfer.retrySendFileSizes();
 
       final deadline = DateTime.now().add(const Duration(seconds: 2));
-      while (transfer.sendFileSizeBytes == null &&
+      while (transfer.sendItems.single.sizeBytes == null &&
           DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect(transfer.sendFileSizeBytes, 4321);
+      expect(transfer.sendItems.single.sizeBytes, 4321);
       expect(notifications, 2);
     },
   );
+
+  test('startSharing rejects an empty selection with clear feedback', () async {
+    final transfer = _controller();
+    addTearDown(transfer.dispose);
+
+    await transfer.startSharing();
+
+    expect(transfer.isSending, isFalse);
+    expect(transfer.sendError, contains('at least one'));
+  });
 }

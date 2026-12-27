@@ -1,23 +1,21 @@
-import 'dart:io';
-
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../rust/api/sendme.dart';
 import '../../services/storage_service.dart';
+import '../../state/transfer_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common/code_plate.dart';
 import '../../widgets/common/step_intro.dart';
 import '../../widgets/common/surfaces.dart';
 import '../../widgets/qr_dialog.dart';
 
-/// Step 1: choose what to send. Step 2: show the code and let the bytes land.
+/// Step 1: choose one or more files/folders to send. Step 2: show the code and
+/// let the bytes land.
 class SendTab extends StatelessWidget {
   const SendTab({
     super.key,
-    required this.sendPath,
-    this.fileSizeBytes,
-    required this.folderStats,
+    required this.sendItems,
     required this.isSending,
     required this.isImporting,
     required this.sendTicket,
@@ -25,19 +23,18 @@ class SendTab extends StatelessWidget {
     required this.sendProgress,
     required this.sendError,
     this.peerState = SendPeerState.waiting,
-    required this.onPickFile,
+    required this.onPickFiles,
     required this.onPickFolder,
+    required this.onRemoveItem,
     required this.onClearSelection,
     required this.onStartSharing,
     required this.onStopSharing,
     required this.onCopyTicket,
     required this.onShareTicket,
-    this.onRetryFileSize,
+    this.onRetryFileSizes,
   });
 
-  final String? sendPath;
-  final int? fileSizeBytes;
-  final FolderStats? folderStats;
+  final List<SendSelectionItem> sendItems;
   final bool isSending;
   final bool isImporting;
   final String? sendTicket;
@@ -45,48 +42,84 @@ class SendTab extends StatelessWidget {
   final double sendProgress;
   final String? sendError;
   final SendPeerState peerState;
-  final VoidCallback onPickFile;
+  final VoidCallback onPickFiles;
   final VoidCallback onPickFolder;
+  final void Function(String path) onRemoveItem;
   final VoidCallback onClearSelection;
   final VoidCallback onStartSharing;
   final VoidCallback onStopSharing;
   final void Function(String ticket) onCopyTicket;
   final void Function(String ticket) onShareTicket;
-  final VoidCallback? onRetryFileSize;
+  final VoidCallback? onRetryFileSizes;
 
-  String? get _name {
-    final path = sendPath;
-    if (path == null) return null;
-    final trimmed = path.endsWith(Platform.pathSeparator)
-        ? path.substring(0, path.length - 1)
-        : path;
-    final segments = trimmed.split(Platform.pathSeparator);
-    return segments.isEmpty ? trimmed : segments.last;
-  }
+  bool get _hasUnknownFileSize =>
+      sendItems.any((item) => !item.isFolder && item.sizeBytes == null);
 
-  String get _detail {
-    if (folderStats != null) {
-      final stats = folderStats!;
-      final files = stats.fileCount == 1
-          ? '1 file'
-          : '${stats.fileCount} files';
-      return '$files · ${StorageService.formatBytes(stats.totalBytes)}';
+  int get _totalFiles => sendItems.fold<int>(
+    0,
+    (sum, item) => sum + (item.isFolder ? (item.fileCount ?? 0) : 1),
+  );
+
+  int get _totalKnownBytes =>
+      sendItems.fold<int>(0, (sum, item) => sum + (item.sizeBytes ?? 0));
+
+  bool get _allFolders =>
+      sendItems.isNotEmpty && sendItems.every((item) => item.isFolder);
+
+  String _itemDetail(SendSelectionItem item) {
+    if (item.isFolder) {
+      final count = item.fileCount ?? 0;
+      final label = count == 1 ? '1 file' : '$count files';
+      return '$label · ${StorageService.formatBytes(item.sizeBytes ?? 0)}';
     }
-    if (fileSizeBytes != null) {
-      return StorageService.formatBytes(fileSizeBytes);
+    if (item.sizeBytes != null) {
+      return StorageService.formatBytes(item.sizeBytes);
     }
     return 'File';
   }
 
+  String? get _summaryTitle {
+    if (sendItems.isEmpty) return null;
+    if (sendItems.length == 1) return sendItems.first.name;
+    final hasFolders = sendItems.any((item) => item.isFolder);
+    if (!hasFolders) return '${sendItems.length} files selected';
+    return '${sendItems.length} items selected';
+  }
+
+  String get _summaryDetail {
+    if (sendItems.isEmpty) return '';
+    if (sendItems.length == 1) return _itemDetail(sendItems.first);
+    final fileCount = _totalFiles;
+    final fileLabel = fileCount == 1 ? '1 file' : '$fileCount files';
+    final totalBytes = _totalKnownBytes;
+    if (_hasUnknownFileSize && totalBytes == 0) {
+      return fileLabel;
+    }
+    final sizeLabel = StorageService.formatBytes(totalBytes);
+    return '$fileLabel · $sizeLabel';
+  }
+
+  String? get _qrLabel {
+    if (sendItems.isEmpty) return null;
+    if (sendItems.length == 1) return sendItems.first.name;
+    final hasFolders = sendItems.any((item) => item.isFolder);
+    return hasFolders
+        ? '${sendItems.length} items'
+        : '${sendItems.length} files';
+  }
+
+  IconData get _summaryIcon {
+    if (sendItems.length > 1) return FLucideIcons.files;
+    if (_allFolders) return FLucideIcons.folder;
+    return FLucideIcons.fileText;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final retryFileSize = onRetryFileSize;
-    if (sendPath != null &&
-        folderStats == null &&
-        fileSizeBytes == null &&
-        retryFileSize != null) {
+    final retryFileSizes = onRetryFileSizes;
+    if (_hasUnknownFileSize && retryFileSizes != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted) retryFileSize();
+        if (context.mounted) retryFileSizes();
       });
     }
     return ListView(
@@ -101,12 +134,12 @@ class SendTab extends StatelessWidget {
           eyebrow: isSending ? 'Send · Step 2 of 2' : 'Send · Step 1 of 2',
           headline: isSending
               ? 'Show this code to the other phone.'
-              : 'Pick the file, then show the code.',
+              : 'Pick files, then show the code.',
           body: isSending
               ? 'The transfer starts on its own once the other phone joins. '
                     'Keep this screen open until it finishes.'
-              : 'Choose what to send and the app prints a short code the other '
-                    'phone scans. No account and no upload.',
+              : 'Choose one or more files or folders and the app prints a '
+                    'code the other phone scans. No account and no upload.',
         ),
         const SizedBox(height: AppSpace.xxl),
         if (isSending) ..._active(context) else ..._chooser(context),
@@ -115,11 +148,11 @@ class SendTab extends StatelessWidget {
   }
 
   List<Widget> _chooser(BuildContext context) {
-    final hasSelection = sendPath != null;
+    final hasSelection = sendItems.isNotEmpty;
     return [
       if (!hasSelection)
         PaperCard(
-          semanticLabel: 'Choose a file or folder to share',
+          semanticLabel: 'Choose files or a folder to share',
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpace.xl,
             vertical: AppSpace.xxl,
@@ -150,7 +183,7 @@ class SendTab extends StatelessWidget {
               ),
               const SizedBox(height: AppSpace.xs),
               Text(
-                'Send one file, or a whole folder with everything inside it.',
+                'Send one or more files, or mix in whole folders.',
                 textAlign: TextAlign.center,
                 style: AppText.small,
               ),
@@ -158,8 +191,8 @@ class SendTab extends StatelessWidget {
               SizedBox(
                 height: 50,
                 child: FButton(
-                  onPress: isImporting ? null : onPickFile,
-                  child: const Text('Choose a file'),
+                  onPress: isImporting ? null : onPickFiles,
+                  child: const Text('Choose files'),
                 ),
               ),
               const SizedBox(height: AppSpace.sm),
@@ -206,13 +239,7 @@ class SendTab extends StatelessWidget {
                       borderRadius: BorderRadius.circular(AppRadius.control),
                       border: Border.all(color: AppColors.border),
                     ),
-                    child: Icon(
-                      folderStats != null
-                          ? FLucideIcons.folder
-                          : FLucideIcons.fileText,
-                      size: 20,
-                      color: AppColors.text,
-                    ),
+                    child: Icon(_summaryIcon, size: 20, color: AppColors.text),
                   ),
                   const SizedBox(width: AppSpace.md),
                   Expanded(
@@ -220,30 +247,58 @@ class SendTab extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _name ?? 'File',
+                          _summaryTitle ?? 'Files',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: AppText.bodyStrong,
                         ),
                         const SizedBox(height: 3),
-                        Text(_detail, style: AppText.small),
+                        Text(_summaryDetail, style: AppText.small),
                       ],
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: AppSpace.lg),
-              Row(
+              if (sendItems.length > 1) ...[
+                const SizedBox(height: AppSpace.md),
+                const Divider(height: 1, color: AppColors.border),
+                const SizedBox(height: AppSpace.sm),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 240),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: EdgeInsets.zero,
+                    itemCount: sendItems.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 2),
+                    itemBuilder: (context, index) {
+                      final item = sendItems[index];
+                      return _SelectedItemRow(
+                        item: item,
+                        detail: _itemDetail(item),
+                        onRemove: () => onRemoveItem(item.path),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpace.md),
+              Wrap(
+                spacing: AppSpace.xs,
+                runSpacing: AppSpace.xs,
                 children: [
                   _QuietAction(
-                    icon: FLucideIcons.refreshCw,
-                    label: 'Change',
-                    onPress: folderStats != null ? onPickFolder : onPickFile,
+                    icon: FLucideIcons.filePlus,
+                    label: 'Add files',
+                    onPress: onPickFiles,
                   ),
-                  const SizedBox(width: AppSpace.xs),
+                  _QuietAction(
+                    icon: FLucideIcons.folderPlus,
+                    label: 'Add folder',
+                    onPress: onPickFolder,
+                  ),
                   _QuietAction(
                     icon: FLucideIcons.x,
-                    label: 'Clear',
+                    label: sendItems.length == 1 ? 'Clear' : 'Clear all',
                     onPress: onClearSelection,
                   ),
                 ],
@@ -282,7 +337,7 @@ class SendTab extends StatelessWidget {
   List<Widget> _active(BuildContext context) {
     final ticket = sendTicket ?? '';
     final hasTicket = ticket.isNotEmpty;
-    final name = _name;
+    final title = _summaryTitle;
     return [
       ShareCodePlate(
         ticket: hasTicket ? ticket : 'Waiting for the share code…',
@@ -290,7 +345,7 @@ class SendTab extends StatelessWidget {
         onCopy: hasTicket ? () => onCopyTicket(ticket) : null,
         onShare: hasTicket ? () => onShareTicket(ticket) : null,
         onQr: hasTicket
-            ? () => QrDialog.show(context, ticket: ticket, fileName: name)
+            ? () => QrDialog.show(context, ticket: ticket, fileName: _qrLabel)
             : null,
       ),
       const SizedBox(height: AppSpace.lg),
@@ -322,21 +377,17 @@ class SendTab extends StatelessWidget {
                 semanticsLabel: 'Transfer progress',
               ),
             ],
-            if (name != null) ...[
+            if (title != null) ...[
               const SizedBox(height: AppSpace.md),
               Row(
                 children: [
-                  Icon(
-                    folderStats != null
-                        ? FLucideIcons.folder
-                        : FLucideIcons.fileText,
-                    size: 14,
-                    color: AppColors.muted,
-                  ),
+                  Icon(_summaryIcon, size: 14, color: AppColors.muted),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '$name · $_detail',
+                      sendItems.length == 1
+                          ? '$title · $_summaryDetail'
+                          : _summaryDetail,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppText.small,
@@ -365,6 +416,64 @@ class SendTab extends StatelessWidget {
             'the share.',
       ),
     ];
+  }
+}
+
+class _SelectedItemRow extends StatelessWidget {
+  const _SelectedItemRow({
+    required this.item,
+    required this.detail,
+    required this.onRemove,
+  });
+
+  final SendSelectionItem item;
+  final String detail;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(
+          item.isFolder ? FLucideIcons.folder : FLucideIcons.fileText,
+          size: 16,
+          color: item.isFolder ? AppColors.accent : AppColors.muted,
+        ),
+        const SizedBox(width: AppSpace.sm),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.label.copyWith(fontSize: 13),
+              ),
+              Text(detail, style: AppText.small.copyWith(fontSize: 12)),
+            ],
+          ),
+        ),
+        Tooltip(
+          message: 'Remove ${item.name}',
+          child: Semantics(
+            button: true,
+            label: 'Remove ${item.name}',
+            excludeSemantics: true,
+            onTap: onRemove,
+            child: InkWell(
+              onTap: onRemove,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              child: const SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(FLucideIcons.x, size: 15, color: AppColors.muted),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 

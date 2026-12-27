@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:forui/forui.dart';
@@ -41,13 +43,15 @@ class QrDialog extends StatelessWidget {
   }
 
   void _copy(BuildContext context) {
-    Clipboard.setData(ClipboardData(text: ticket));
+    unawaited(Clipboard.setData(ClipboardData(text: ticket)));
     AppToast.confirm(context, 'Share code copied');
   }
 
   void _share() {
-    SharePlus.instance.share(
-      ShareParams(text: ticket, subject: 'Sendme share code'),
+    unawaited(
+      SharePlus.instance.share(
+        ShareParams(text: ticket, subject: 'Sendme share code'),
+      ),
     );
   }
 

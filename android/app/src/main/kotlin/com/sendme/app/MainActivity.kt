@@ -20,6 +20,8 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val STORAGE_CHANNEL = "com.sendme.app/storage"
+    private val REQUEST_STORAGE_CODE = 1001
+    private var pendingPermissionResult: MethodChannel.Result? = null
     private external fun initNdkContext(context: Any)
 
     companion object {
@@ -91,11 +93,19 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     } else {
+                        if (pendingPermissionResult != null) {
+                            result.error(
+                                "PERMISSION_IN_PROGRESS",
+                                "A storage permission request is already in progress.",
+                                null
+                            )
+                            return@setMethodCallHandler
+                        }
+                        pendingPermissionResult = result
                         requestPermissions(arrayOf(
                             Manifest.permission.READ_EXTERNAL_STORAGE,
                             Manifest.permission.WRITE_EXTERNAL_STORAGE
-                        ), 1001)
-                        result.success(true)
+                        ), REQUEST_STORAGE_CODE)
                     }
                 }
                 "scanFiles" -> {
@@ -127,6 +137,26 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_STORAGE_CODE) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            pendingPermissionResult?.success(granted)
+            pendingPermissionResult = null
+        }
+    }
+
+    override fun onDestroy() {
+        pendingPermissionResult?.success(false)
+        pendingPermissionResult = null
+        super.onDestroy()
     }
 }
 
