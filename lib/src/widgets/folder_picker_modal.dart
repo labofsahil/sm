@@ -64,8 +64,9 @@ class _FolderPickerModalState extends State<FolderPickerModal>
   }
 
   Future<void> _refreshPermission() async {
+    final wasGranted = _hasPermission;
     final granted = await StorageService.checkStoragePermission();
-    if (!mounted) return;
+    if (!mounted || granted == wasGranted) return;
     setState(() => _hasPermission = granted);
     if (granted && !_isLoading) await _loadCurrentDirectory();
   }
@@ -194,12 +195,6 @@ class _FolderPickerModalState extends State<FolderPickerModal>
   Future<void> _requestPermission() async {
     await StorageService.requestStoragePermission();
     await _refreshPermission();
-  }
-
-  String _formatFileSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   bool get _canConfirm =>
@@ -476,7 +471,9 @@ class _FolderPickerModalState extends State<FolderPickerModal>
                                     return const SizedBox.shrink();
                                   }
                                   return Text(
-                                    _formatFileSize(snapshot.data!.size),
+                                    StorageService.formatBytes(
+                                      snapshot.data!.size,
+                                    ),
                                     style: AppText.numeric.copyWith(
                                       fontSize: 11,
                                       color: AppColors.muted,

@@ -3131,7 +3131,6 @@ dependencies = [
  "iroh-blobs",
  "jni 0.22.5",
  "ndk-context",
- "once_cell",
  "parking_lot",
  "rand",
  "tokio",

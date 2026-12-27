@@ -1,16 +1,16 @@
 //! Simple utilities, initialization routines, and in-memory log streaming for Flutter.
 
-use once_cell::sync::Lazy;
 use parking_lot::RwLock;
 use std::collections::VecDeque;
+use std::sync::LazyLock;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 /// Maximum number of log lines retained in the in-memory circular ring buffer.
 const MAX_LOG_LINES: usize = 500;
 
 /// Global circular buffer for capturing application logs to stream into the Flutter debug view.
-static LOG_BUFFER: Lazy<RwLock<VecDeque<String>>> =
-    Lazy::new(|| RwLock::new(VecDeque::with_capacity(MAX_LOG_LINES)));
+static LOG_BUFFER: LazyLock<RwLock<VecDeque<String>>> =
+    LazyLock::new(|| RwLock::new(VecDeque::with_capacity(MAX_LOG_LINES)));
 
 /// A tracing layer that captures structured log events and appends them to `LOG_BUFFER`.
 struct RingBufferLayer;
@@ -52,12 +52,6 @@ impl tracing::field::Visit for StringVisitor {
             self.0.push_str(&format!(" {}={:?}", field.name(), value));
         }
     }
-}
-
-/// Simple synchronous health check / greeting method.
-#[flutter_rust_bridge::frb(sync)]
-pub fn greet(name: String) -> String {
-    format!("Hello, {name}!")
 }
 
 /// Initializes logging and default utilities for Flutter Rust Bridge.

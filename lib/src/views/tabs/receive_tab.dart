@@ -177,7 +177,7 @@ class ReceiveTab extends StatelessWidget {
           return FTextField(
             control: FTextFieldControl.managed(controller: ticketController),
             label: const Text('Share code'),
-            hint: 'nodeticket1…',
+            hint: 'blob…',
             description: const Text(
               'Long codes are fine — paste the whole thing.',
             ),
@@ -277,7 +277,7 @@ class ReceiveTab extends StatelessWidget {
               children: [
                 _Stat(label: 'Speed', value: receiveSpeed ?? '—'),
                 const SizedBox(width: AppSpace.xxl),
-                _Stat(label: 'Elapsed', value: elapsedTime ?? '0s'),
+                _Stat(label: 'Elapsed', value: elapsedTime ?? '00:00'),
               ],
             ),
             const SizedBox(height: AppSpace.lg),

@@ -4,11 +4,12 @@
 //! blob store, serving them over QUIC/Relay tickets, and downloading/exporting
 //! received collections to target destinations.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use iroh::endpoint::Connection;
@@ -23,11 +24,17 @@ use iroh_blobs::protocol::ALPN;
 use iroh_blobs::store::fs::FsStore;
 use iroh_blobs::ticket::BlobTicket;
 use iroh_blobs::BlobFormat;
-use once_cell::sync::Lazy;
+use parking_lot::Mutex;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, watch};
 use tracing::{debug, error, info, warn};
 
 use crate::frb_generated::StreamSink;
+
+/// Minimum spacing between intermediate download/export progress events sent to Dart.
+const PROGRESS_REPORT_INTERVAL: Duration = Duration::from_millis(100);
+/// Buffer size used when exporting blobs to disk so large single files emit smooth progress.
+const EXPORT_BUFFER_SIZE: usize = 256 * 1024;
 
 // ─── Progress Enums ──────────────────────────────────────────────
 
@@ -97,7 +104,7 @@ pub enum ReceiveProgress {
 // ─── Progress Reporter Traits ────────────────────────────────────
 
 /// Trait abstracting progress reporting during file import and sending.
-pub trait SendProgressReporter: Send + Sync + 'static {
+pub(crate) trait SendProgressReporter: Send + Sync + 'static {
     fn report(&self, progress: SendProgress);
 }
 
@@ -108,7 +115,7 @@ impl SendProgressReporter for StreamSink<SendProgress> {
 }
 
 /// Trait abstracting progress reporting during downloading and export.
-pub trait ReceiveProgressReporter: Send + Sync + 'static {
+pub(crate) trait ReceiveProgressReporter: Send + Sync + 'static {
     fn report(&self, progress: ReceiveProgress);
 }
 
@@ -136,15 +143,15 @@ struct ReceiveSession {
     cancel_tx: oneshot::Sender<()>,
 }
 
-static ACTIVE_SEND: Lazy<Mutex<Option<SendSession>>> = Lazy::new(|| Mutex::new(None));
+static ACTIVE_SEND: LazyLock<Mutex<Option<SendSession>>> = LazyLock::new(|| Mutex::new(None));
 static SEND_START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static RECEIVE_START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static SEND_CANCEL: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::channel(0).0);
+static SEND_CANCEL: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 static SEND_SEQ: AtomicU64 = AtomicU64::new(0);
 static SEND_CANCELLED_UP_TO: AtomicU64 = AtomicU64::new(0);
 
-static ACTIVE_RECEIVE: Lazy<Mutex<Option<ReceiveSession>>> = Lazy::new(|| Mutex::new(None));
-static RECEIVE_CANCEL: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::channel(0).0);
+static ACTIVE_RECEIVE: LazyLock<Mutex<Option<ReceiveSession>>> = LazyLock::new(|| Mutex::new(None));
+static RECEIVE_CANCEL: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 static RECV_SEQ: AtomicU64 = AtomicU64::new(0);
 static RECV_CANCELLED_UP_TO: AtomicU64 = AtomicU64::new(0);
 
@@ -239,11 +246,11 @@ fn peer_state_from(active_peers: u32, ever_connected: bool) -> SendPeerState {
 
 // ─── Public API ──────────────────────────────────────────────────
 
-/// Start sharing a file or directory over Iroh P2P.
+/// Start sharing one or more files or directories over Iroh P2P.
 ///
 /// Streams [`SendProgress`] updates to Dart via `sink`.
-pub async fn start_send(path: String, temp_dir: String, sink: StreamSink<SendProgress>) {
-    if let Err(e) = start_send_inner(path, temp_dir, &sink).await {
+pub async fn start_send(paths: Vec<String>, temp_dir: String, sink: StreamSink<SendProgress>) {
+    if let Err(e) = start_send_inner(paths, temp_dir, &sink).await {
         let _ = sink.add(SendProgress::Failed {
             error: e.to_string(),
         });
@@ -258,7 +265,7 @@ pub fn stop_send() -> anyhow::Result<()> {
 
 fn stop_send_up_to(up_to_seq: u64) {
     let session = {
-        let mut guard = ACTIVE_SEND.lock().unwrap();
+        let mut guard = ACTIVE_SEND.lock();
         SEND_CANCELLED_UP_TO.fetch_max(up_to_seq, Ordering::SeqCst);
         SEND_CANCEL.send_if_modified(|cur| {
             if up_to_seq > *cur {
@@ -330,7 +337,7 @@ pub fn cancel_receive() -> anyhow::Result<()> {
 
 fn cancel_receive_up_to(up_to_seq: u64) {
     let session = {
-        let mut guard = ACTIVE_RECEIVE.lock().unwrap();
+        let mut guard = ACTIVE_RECEIVE.lock();
         RECV_CANCELLED_UP_TO.fetch_max(up_to_seq, Ordering::SeqCst);
         RECEIVE_CANCEL.send_if_modified(|cur| {
             if up_to_seq > *cur {
@@ -356,7 +363,7 @@ fn cancel_receive_up_to(up_to_seq: u64) {
 }
 
 fn clear_active_receive(seq: u64) {
-    let mut guard = ACTIVE_RECEIVE.lock().unwrap();
+    let mut guard = ACTIVE_RECEIVE.lock();
     if guard.as_ref().is_some_and(|session| session.seq == seq) {
         *guard = None;
     }
@@ -365,11 +372,11 @@ fn clear_active_receive(seq: u64) {
 // ─── Send Implementation ─────────────────────────────────────────
 
 async fn start_send_inner(
-    path_str: String,
+    paths: Vec<String>,
     temp_dir_str: String,
     reporter: &impl SendProgressReporter,
 ) -> anyhow::Result<()> {
-    info!("[SEND] start_send_inner called: path={}", path_str);
+    info!("[SEND] start_send_inner called: {} path(s)", paths.len());
 
     // Cancel any earlier active or queued send before waiting on the start lock
     // so a replacement share does not block behind an earlier 30s relay wait.
@@ -380,7 +387,6 @@ async fn start_send_inner(
     if is_cancelled(&cancelled, seq) || SEND_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
         anyhow::bail!("Send operation cancelled by user");
     }
-    stop_send_up_to(seq - 1);
     ACTIVE_PEERS.store(0, Ordering::SeqCst);
     PEER_EVER_CONNECTED.store(false, Ordering::SeqCst);
 
@@ -390,15 +396,20 @@ async fn start_send_inner(
         anyhow::bail!("Send operation cancelled by user");
     }
 
-    // 2. Validate input path
-    anyhow::ensure!(!path_str.is_empty(), "Target path cannot be empty");
-    let path = tokio::fs::canonicalize(&path_str).await?;
-    anyhow::ensure!(path.parent().is_some(), "Cannot share root directory");
+    // 2. Validate, canonicalize, deduplicate, and walk inputs off the async worker thread.
     anyhow::ensure!(
-        path.exists(),
-        "Target path '{}' does not exist",
-        path.display()
+        !paths.is_empty(),
+        "Select at least one file or folder to share"
     );
+    let collect_cancel = cancelled.clone();
+    let files = tokio::select! {
+        biased;
+        _ = wait_cancelled(&mut cancelled, seq) => anyhow::bail!("Send operation cancelled by user"),
+        res = tokio::task::spawn_blocking(move || collect_files_for_import(paths, &collect_cancel, seq)) => {
+            res.map_err(|e| anyhow::anyhow!("Failed to scan selected files: {e}"))??
+        }
+    };
+    info!("[SEND] Total files collected for import: {}", files.len());
 
     // 3. Generate a fresh secret key and bind endpoint
     let secret_key = iroh::SecretKey::generate();
@@ -460,14 +471,13 @@ async fn start_send_inner(
 
     let blobs = iroh_blobs::BlobsProtocol::new(&store, None);
 
-    // 5. Import the file or directory
-    info!("[SEND] Importing path: {}", path.display());
+    // 5. Import all collected files into the blob store and build a HashSeq collection
     let imported = tokio::select! {
         biased;
         _ = wait_cancelled(&mut cancelled, seq) => Err(anyhow::anyhow!("Send operation cancelled by user")),
-        result = import_with_progress(path, &store, reporter) => result,
+        result = import_with_progress(files, &store, reporter) => result,
     };
-    let (temp_tag, size, _collection) = match imported {
+    let (temp_tag, size) = match imported {
         Ok(res) => res,
         Err(e) => {
             error!("[SEND] Import failed: {}", e);
@@ -524,7 +534,7 @@ async fn start_send_inner(
     // Stop and activation share the same lock, so a stopped preparation cannot
     // publish a new session after stop_send has returned.
     let cancelled_before_activation = {
-        let mut active = ACTIVE_SEND.lock().unwrap();
+        let mut active = ACTIVE_SEND.lock();
         if is_cancelled(&cancelled, seq) || SEND_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
             Some(session)
         } else {
@@ -567,7 +577,6 @@ async fn start_receive_inner(
         });
         return Ok(());
     }
-    cancel_receive_up_to(seq - 1);
 
     // 2. Parse the ticket (ignoring line wraps/spaces from messaging apps)
     let cleaned_ticket: String = ticket_str.split_whitespace().collect();
@@ -594,7 +603,7 @@ async fn start_receive_inner(
     // 3. Create a cancellation channel and register session
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
     {
-        let mut guard = ACTIVE_RECEIVE.lock().unwrap();
+        let mut guard = ACTIVE_RECEIVE.lock();
         if is_cancelled(&cancelled, seq) || RECV_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
             reporter.report(ReceiveProgress::Failed {
                 error: "Receive operation cancelled by user".to_string(),
@@ -701,86 +710,83 @@ async fn start_receive_inner(
     let receive_fut = async {
         let hash_and_format = ticket.hash_and_format();
         let local = db.remote().local(hash_and_format).await?;
-        info!("[RECV] Local state: is_complete={}", local.is_complete());
 
-        let (_stats, _total_files, payload_size) = if !local.is_complete() {
-            info!("[RECV] Connecting to sender at {:?}...", addr);
-            let connection = endpoint
-                .connect(addr, iroh_blobs::protocol::ALPN)
-                .await
-                .map_err(|e| {
-                    error!("[RECV] QUIC connect failed: {}", e);
-                    e
-                })?;
-            info!("[RECV] QUIC connection established!");
-            reporter.report(ReceiveProgress::Connected);
-            reporter.report(ReceiveProgress::RetrievingMetadata);
-
-            info!("[RECV] Fetching hash sequence and sizes...");
-            let (_hash_seq, sizes) = iroh_blobs::get::request::get_hash_seq_and_sizes(
-                &connection,
-                &hash_and_format.hash,
-                1024 * 1024 * 32,
-                None,
-            )
+        info!("[RECV] Connecting to sender at {:?}...", addr);
+        let connection = endpoint
+            .connect(addr, iroh_blobs::protocol::ALPN)
             .await
             .map_err(|e| {
-                error!("[RECV] get_hash_seq_and_sizes failed: {}", e);
+                error!("[RECV] QUIC connect failed: {}", e);
                 e
             })?;
+        info!("[RECV] QUIC connection established!");
+        reporter.report(ReceiveProgress::Connected);
+        reporter.report(ReceiveProgress::RetrievingMetadata);
 
-            let total_size = sum_sizes(sizes.iter().copied())?;
-            let payload_size = sum_sizes(sizes.iter().skip(1).copied())?;
-            let total_files = sizes.len().saturating_sub(1) as u64;
-            info!(
-                "[RECV] Metadata: {} files, total_size={}, payload_size={}",
-                total_files, total_size, payload_size
-            );
+        info!("[RECV] Fetching hash sequence and sizes...");
+        let (_hash_seq, sizes) = iroh_blobs::get::request::get_hash_seq_and_sizes(
+            &connection,
+            &hash_and_format.hash,
+            1024 * 1024 * 32,
+            None,
+        )
+        .await
+        .map_err(|e| {
+            error!("[RECV] get_hash_seq_and_sizes failed: {}", e);
+            e
+        })?;
 
-            let get = db.remote().execute_get(connection, local.missing());
-            let mut stream = get.stream();
-            let mut stats = None;
-            let mut last_pct = 0.0f64;
+        let total_size = sum_sizes(sizes.iter().copied())?;
+        let payload_size = sum_sizes(sizes.iter().skip(1).copied())?;
+        let total_files_hint = sizes.len().saturating_sub(1) as u64;
+        info!(
+            "[RECV] Metadata: {} files, total_size={}, payload_size={}",
+            total_files_hint, total_size, payload_size
+        );
 
-            while let Some(item) = stream.next().await {
-                match item {
-                    GetProgressItem::Progress(offset) => {
-                        let (bytes_downloaded, pct) = download_progress_values(offset, total_size);
-                        if pct >= last_pct + 5.0 || bytes_downloaded == total_size {
-                            debug!(
-                                "[RECV] Download progress: {:.1}% ({}/{})",
-                                pct, bytes_downloaded, total_size
-                            );
-                            last_pct = pct;
-                        }
+        let get = db.remote().execute_get(connection, local.missing());
+        let mut stream = get.stream();
+        let mut finished_download = false;
+        let mut last_pct = 0.0f64;
+        let mut last_report = Instant::now() - PROGRESS_REPORT_INTERVAL;
+
+        while let Some(item) = stream.next().await {
+            match item {
+                GetProgressItem::Progress(offset) => {
+                    let (bytes_downloaded, pct) = download_progress_values(offset, total_size);
+                    if pct >= last_pct + 5.0 || bytes_downloaded == total_size {
+                        debug!(
+                            "[RECV] Download progress: {:.1}% ({}/{})",
+                            pct, bytes_downloaded, total_size
+                        );
+                        last_pct = pct;
+                    }
+                    if last_report.elapsed() >= PROGRESS_REPORT_INTERVAL
+                        || bytes_downloaded == total_size
+                    {
                         reporter.report(ReceiveProgress::Downloading {
                             bytes_downloaded,
                             total_bytes: total_size,
                             percentage: pct,
                         });
-                    }
-                    GetProgressItem::Done(value) => {
-                        info!("[RECV] Download done: {:?}", value);
-                        stats = Some(value);
-                        break;
-                    }
-                    GetProgressItem::Error(cause) => {
-                        error!("[RECV] Download stream error: {}", cause);
-                        anyhow::bail!("Download error: {}", cause);
+                        last_report = Instant::now();
                     }
                 }
+                GetProgressItem::Done(value) => {
+                    info!("[RECV] Download done: {:?}", value);
+                    finished_download = true;
+                    break;
+                }
+                GetProgressItem::Error(cause) => {
+                    error!("[RECV] Download stream error: {}", cause);
+                    anyhow::bail!("Download error: {}", cause);
+                }
             }
-            let stats =
-                stats.ok_or_else(|| anyhow::anyhow!("Download stream ended before completion"))?;
-            reporter.report(ReceiveProgress::DownloadDone {
-                total_bytes: total_size,
-            });
-            (stats, total_files, payload_size)
-        } else {
-            info!("[RECV] Already fully downloaded locally");
-            let total_files = local.children().unwrap_or(1).saturating_sub(1);
-            (iroh_blobs::get::Stats::default(), total_files, 0)
-        };
+        }
+        anyhow::ensure!(finished_download, "Download stream ended before completion");
+        reporter.report(ReceiveProgress::DownloadDone {
+            total_bytes: total_size,
+        });
 
         info!("[RECV] Loading collection from store...");
         let collection = Collection::load(hash_and_format.hash, db.as_ref())
@@ -865,93 +871,148 @@ async fn start_receive_inner(
 
 // ─── Import Helpers ──────────────────────────────────────────────
 
-/// Traverses the given path, adds all discovered files to the local blob store,
-/// and builds a collection root [`TempTag`].
-async fn import_with_progress(
-    path: PathBuf,
-    db: &FsStore,
-    reporter: &impl SendProgressReporter,
-) -> anyhow::Result<(TempTag, u64, Collection)> {
-    let path = tokio::fs::canonicalize(path).await?;
-    info!(
-        "[SEND] import_with_progress: target path={}",
-        path.display()
-    );
-    anyhow::ensure!(path.exists(), "path '{}' does not exist", path.display());
-    anyhow::ensure!(path.parent().is_some(), "Cannot share root directory");
-
-    let is_dir = path.is_dir();
-    let is_file = path.is_file();
-    anyhow::ensure!(
-        is_file || is_dir,
-        "path '{}' is neither a regular file nor a directory",
-        path.display()
-    );
-    info!(
-        "[SEND] path metadata: is_dir={}, is_file={}",
-        is_dir, is_file
-    );
-
-    let root = path.parent().unwrap_or_else(|| Path::new("/"));
-    info!("[SEND] base root for relative paths: {}", root.display());
-
-    // Collect all files to import along with their sizes for cumulative progress.
+/// Resolves selected file/directory paths into deduplicated `(collection_name, absolute_path, size)`
+/// entries with collision-safe top-level names.
+///
+/// Runs synchronously so callers execute it via `tokio::task::spawn_blocking`.
+fn collect_files_for_import(
+    paths: Vec<String>,
+    cancelled: &watch::Receiver<u64>,
+    seq: u64,
+) -> anyhow::Result<Vec<(String, PathBuf, u64)>> {
+    let mut seen_files: HashSet<PathBuf> = HashSet::new();
+    let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
+    let mut used_root_names: HashSet<String> = HashSet::new();
     let mut files = Vec::new();
-    let mut walk_error = None;
-    if is_file {
-        let relative = path.strip_prefix(root)?;
-        let name = canonicalized_path_to_string(relative, true)?;
-        let size = tokio::fs::metadata(&path).await?.len();
-        info!(
-            "[SEND] Single file to import: name='{}', path='{}', size={}",
-            name,
-            path.display(),
-            size
-        );
-        files.push((name, path.clone(), size));
-    } else {
-        info!("[SEND] Walking directory: {}", path.display());
-        for entry in walkdir::WalkDir::new(&path).follow_links(false) {
-            match entry {
-                Ok(e) => {
-                    let entry_is_file = e.file_type().is_file();
-                    debug!(
-                        "[SEND] Walkdir discovered: path='{}', is_file={}",
-                        e.path().display(),
-                        entry_is_file
-                    );
-                    if entry_is_file {
-                        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                        let p = e.into_path();
-                        let relative = p.strip_prefix(root)?;
-                        let name = canonicalized_path_to_string(relative, true)?;
-                        files.push((name, p, size));
-                    }
+
+    for raw_path in paths {
+        if is_cancelled(cancelled, seq) || SEND_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq {
+            anyhow::bail!("Send operation cancelled by user");
+        }
+        anyhow::ensure!(!raw_path.is_empty(), "Target path cannot be empty");
+        let path = std::fs::canonicalize(&raw_path)?;
+        anyhow::ensure!(path.parent().is_some(), "Cannot share root directory");
+        let meta = std::fs::metadata(&path)?;
+
+        if meta.is_file() {
+            if !seen_files.insert(path.clone()) {
+                continue;
+            }
+            let raw_name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+                anyhow::anyhow!("Invalid unicode file name in '{}'", path.display())
+            })?;
+            let validated = canonicalized_path_to_string(Path::new(raw_name), true)?;
+            let name = allocate_unique_name(&mut used_root_names, &validated, false);
+            info!(
+                "[SEND] File collected: name='{}', path='{}', size={}",
+                name,
+                path.display(),
+                meta.len()
+            );
+            files.push((name, path, meta.len()));
+        } else if meta.is_dir() {
+            if !seen_dirs.insert(path.clone()) {
+                continue;
+            }
+            let raw_dir_name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+                anyhow::anyhow!("Invalid unicode folder name in '{}'", path.display())
+            })?;
+            let validated_dir = canonicalized_path_to_string(Path::new(raw_dir_name), true)?;
+            let dir_name = allocate_unique_name(&mut used_root_names, &validated_dir, true);
+            info!(
+                "[SEND] Walking directory: {} as '{}'",
+                path.display(),
+                dir_name
+            );
+
+            let mut dir_has_file = false;
+            for entry in walkdir::WalkDir::new(&path).follow_links(false) {
+                if is_cancelled(cancelled, seq)
+                    || SEND_CANCELLED_UP_TO.load(Ordering::SeqCst) >= seq
+                {
+                    anyhow::bail!("Send operation cancelled by user");
                 }
-                Err(err) => {
-                    warn!(
-                        "[SEND] Walkdir error on entry in '{}': {}",
-                        path.display(),
-                        err
-                    );
-                    if walk_error.is_none() {
-                        walk_error = Some(err.to_string());
+                match entry {
+                    Ok(e) => {
+                        if e.file_type().is_file() {
+                            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                            let entry_path = e.into_path();
+                            if !seen_files.insert(entry_path.clone()) {
+                                continue;
+                            }
+                            let relative = entry_path.strip_prefix(&path)?;
+                            let rel_str = canonicalized_path_to_string(relative, true)?;
+                            let name = format!("{dir_name}/{rel_str}");
+                            files.push((name, entry_path, size));
+                            dir_has_file = true;
+                        }
+                    }
+                    Err(err) => {
+                        warn!(
+                            "[SEND] Walkdir error on entry in '{}': {}",
+                            path.display(),
+                            err
+                        );
+                        anyhow::bail!("Cannot read entire folder {}: {}", path.display(), err);
                     }
                 }
             }
+            anyhow::ensure!(
+                dir_has_file,
+                "Folder '{}' contains no files to share.",
+                path.display()
+            );
+        } else {
+            anyhow::bail!(
+                "path '{}' is neither a regular file nor a directory",
+                path.display()
+            );
         }
     }
 
-    info!("[SEND] Total files collected for import: {}", files.len());
-
-    if let Some(err) = walk_error {
-        anyhow::bail!("Cannot read entire folder {}: {}", path.display(), err);
-    }
     anyhow::ensure!(
         !files.is_empty(),
-        "Folder '{}' contains no files to share.",
-        path.display()
+        "Selected items contain no files to share."
     );
+    Ok(files)
+}
+
+/// Allocates a unique top-level collection name, appending ` (2)`, ` (3)`, etc. on collision.
+///
+/// For files, the suffix is inserted before the final extension (dotfiles like `.gitignore`
+/// keep their name intact before the suffix).
+fn allocate_unique_name(used: &mut HashSet<String>, candidate: &str, is_dir: bool) -> String {
+    if used.insert(candidate.to_string()) {
+        return candidate.to_string();
+    }
+    let (stem, ext) = if is_dir {
+        (candidate, "")
+    } else if let Some(dot) = candidate.rfind('.') {
+        if dot > 0 {
+            (&candidate[..dot], &candidate[dot..])
+        } else {
+            (candidate, "")
+        }
+    } else {
+        (candidate, "")
+    };
+    let mut index = 2u32;
+    loop {
+        let next = format!("{stem} ({index}){ext}");
+        if used.insert(next.clone()) {
+            return next;
+        }
+        index += 1;
+    }
+}
+
+/// Adds all collected files to the local blob store and builds a collection root [`TempTag`].
+async fn import_with_progress(
+    files: Vec<(String, PathBuf, u64)>,
+    db: &FsStore,
+    reporter: &impl SendProgressReporter,
+) -> anyhow::Result<(TempTag, u64)> {
+    anyhow::ensure!(!files.is_empty(), "No files to import");
 
     let mut total_expected_bytes = sum_sizes(files.iter().map(|(_, _, sz)| *sz))?;
     let progress_step = (total_expected_bytes / 100).max(256 * 1024);
@@ -959,7 +1020,7 @@ async fn import_with_progress(
     let mut last_reported = 0u64;
     let mut names_and_tags = Vec::with_capacity(files.len());
 
-    for (name, file_path, expected_size) in files.into_iter() {
+    for (name, file_path, expected_size) in files {
         let import = db.add_path_with_opts(AddPathOptions {
             path: file_path,
             mode: ImportMode::TryReference,
@@ -1036,11 +1097,11 @@ async fn import_with_progress(
         .unzip::<_, _, Collection, Vec<_>>();
 
     // Store collection in blob store; returns TempTag protecting the HashSeq
-    let temp_tag = collection.clone().store(db.as_ref()).await?;
+    let temp_tag = collection.store(db.as_ref()).await?;
     drop(tags);
 
     reporter.report(SendProgress::ImportDone { total_size });
-    Ok((temp_tag, total_size, collection))
+    Ok((temp_tag, total_size))
 }
 
 // ─── Export Helpers ──────────────────────────────────────────────
@@ -1052,6 +1113,25 @@ async fn export_with_progress(
     destination_dir: &str,
     expected_total: u64,
     reporter: &impl ReceiveProgressReporter,
+) -> anyhow::Result<(Vec<String>, u64)> {
+    export_with_progress_interval(
+        db,
+        collection,
+        destination_dir,
+        expected_total,
+        reporter,
+        PROGRESS_REPORT_INTERVAL,
+    )
+    .await
+}
+
+async fn export_with_progress_interval(
+    db: &FsStore,
+    collection: Collection,
+    destination_dir: &str,
+    expected_total: u64,
+    reporter: &impl ReceiveProgressReporter,
+    report_interval: Duration,
 ) -> anyhow::Result<(Vec<String>, u64)> {
     tokio::fs::create_dir_all(destination_dir).await?;
     let root = tokio::fs::canonicalize(destination_dir).await?;
@@ -1106,13 +1186,31 @@ async fn export_with_progress(
             bytes_total: expected_total,
         });
         let mut reader = db.reader(*hash);
-        let copied = tokio::io::copy(&mut reader, &mut output).await?;
-        use tokio::io::AsyncWriteExt;
+        let mut buf = vec![0u8; EXPORT_BUFFER_SIZE];
+        let mut copied = 0u64;
+        let mut last_report = Instant::now();
+        loop {
+            let read = reader.read(&mut buf).await?;
+            if read == 0 {
+                break;
+            }
+            output.write_all(&buf[..read]).await?;
+            let chunk = read as u64;
+            copied = sum_sizes([copied, chunk].into_iter())?;
+            exported_so_far = sum_sizes([exported_so_far, chunk].into_iter())?;
+            if last_report.elapsed() >= report_interval {
+                reporter.report(ReceiveProgress::Exporting {
+                    file_name: name.clone(),
+                    bytes_exported: exported_so_far,
+                    bytes_total: expected_total.max(exported_so_far),
+                });
+                last_report = Instant::now();
+            }
+        }
         output.flush().await?;
         drop(output);
         pending.0 = None;
         total_bytes = sum_sizes([total_bytes, copied].into_iter())?;
-        exported_so_far = sum_sizes([exported_so_far, copied].into_iter())?;
         reporter.report(ReceiveProgress::Exporting {
             file_name: name.clone(),
             bytes_exported: exported_so_far,
@@ -1248,7 +1346,8 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    static TEST_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+    static TEST_LOCK: LazyLock<tokio::sync::Mutex<()>> =
+        LazyLock::new(|| tokio::sync::Mutex::new(()));
 
     #[test]
     fn test_peer_state_covers_waiting_connected_and_finished() {
@@ -1264,7 +1363,7 @@ mod tests {
 
     impl SendProgressReporter for TestSendReporter {
         fn report(&self, progress: SendProgress) {
-            self.events.lock().unwrap().push(progress);
+            self.events.lock().push(progress);
         }
     }
 
@@ -1274,7 +1373,7 @@ mod tests {
 
     impl ReceiveProgressReporter for TestReceiveReporter {
         fn report(&self, progress: ReceiveProgress) {
-            self.events.lock().unwrap().push(progress);
+            self.events.lock().push(progress);
         }
     }
 
@@ -1304,7 +1403,7 @@ mod tests {
         };
 
         start_send_inner(
-            file_path.to_string_lossy().to_string(),
+            vec![file_path.to_string_lossy().to_string()],
             temp_dir.to_string_lossy().to_string(),
             &send_reporter,
         )
@@ -1313,7 +1412,7 @@ mod tests {
         // Extract ticket
         let mut ticket_str = String::new();
         {
-            let events = send_events.lock().unwrap();
+            let events = send_events.lock();
             for event in events.iter() {
                 if let SendProgress::Sharing { ticket } = event {
                     ticket_str = ticket.clone();
@@ -1349,7 +1448,7 @@ mod tests {
         // Ensure transfer events show finished status
         let mut finished = false;
         {
-            let events = receive_events.lock().unwrap();
+            let events = receive_events.lock();
             for event in events.iter() {
                 if let ReceiveProgress::Finished {
                     total_files,
@@ -1406,7 +1505,7 @@ mod tests {
         // Test sending with trailing slash to test path normalization
         let send_path_str = format!("{}/", shared_folder.to_string_lossy());
         start_send_inner(
-            send_path_str,
+            vec![send_path_str],
             temp_dir.to_string_lossy().to_string(),
             &send_reporter,
         )
@@ -1414,7 +1513,7 @@ mod tests {
 
         let mut ticket_str = String::new();
         {
-            let events = send_events.lock().unwrap();
+            let events = send_events.lock();
             for event in events.iter() {
                 if let SendProgress::Sharing { ticket } = event {
                     ticket_str = ticket.clone();
@@ -1461,11 +1560,7 @@ mod tests {
         assert_eq!(read_content1, file1_content);
         assert_eq!(read_content2, file2_content);
 
-        assert!(receive_events
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|event| matches!(event,
+        assert!(receive_events.lock().iter().any(|event| matches!(event,
             ReceiveProgress::Finished { total_files: 2, total_bytes, .. }
             if *total_bytes == (file1_content.len() + file2_content.len()) as u64)));
 
@@ -1520,7 +1615,7 @@ mod tests {
         };
 
         start_send_inner(
-            test_file.to_string_lossy().to_string(),
+            vec![test_file.to_string_lossy().to_string()],
             temp_dir.to_string_lossy().to_string(),
             &send_reporter,
         )
@@ -1528,7 +1623,7 @@ mod tests {
 
         // Verify active send session is registered
         {
-            let guard = ACTIVE_SEND.lock().unwrap();
+            let guard = ACTIVE_SEND.lock();
             assert!(
                 guard.is_some(),
                 "ACTIVE_SEND should contain an active session"
@@ -1543,7 +1638,7 @@ mod tests {
 
         // Verify ACTIVE_SEND is now None
         {
-            let guard = ACTIVE_SEND.lock().unwrap();
+            let guard = ACTIVE_SEND.lock();
             assert!(
                 guard.is_none(),
                 "ACTIVE_SEND should be None after stop_send"
@@ -1563,13 +1658,32 @@ mod tests {
         };
 
         let res = start_send_inner(
-            "/nonexistent/path/that/does/not/exist.xyz".to_string(),
+            vec!["/nonexistent/path/that/does/not/exist.xyz".to_string()],
             std::env::temp_dir().to_string_lossy().to_string(),
             &send_reporter,
         )
         .await;
 
         assert!(res.is_err(), "Should return error for non-existent path");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_send_empty_paths_fails() -> anyhow::Result<()> {
+        let _guard = TEST_LOCK.lock().await;
+        let send_events = Arc::new(Mutex::new(Vec::new()));
+        let send_reporter = TestSendReporter {
+            events: send_events.clone(),
+        };
+
+        let res = start_send_inner(
+            vec![],
+            std::env::temp_dir().to_string_lossy().to_string(),
+            &send_reporter,
+        )
+        .await;
+
+        assert!(res.is_err(), "Should return error for empty path list");
         Ok(())
     }
 
@@ -1591,7 +1705,7 @@ mod tests {
 
         assert!(res.is_err(), "Should return error for invalid ticket");
         // Verify active receive session was cleaned up
-        let guard = ACTIVE_RECEIVE.lock().unwrap();
+        let guard = ACTIVE_RECEIVE.lock();
         assert!(guard.is_none(), "ACTIVE_RECEIVE should be None");
         Ok(())
     }
@@ -1643,7 +1757,7 @@ mod tests {
             ),
         )
         .await??;
-        assert!(ACTIVE_RECEIVE.lock().unwrap().is_none());
+        assert!(ACTIVE_RECEIVE.lock().is_none());
         assert!(tokio::fs::read_dir(&base)
             .await?
             .next_entry()
@@ -1670,13 +1784,13 @@ mod tests {
         let source = base.join("source.txt");
         tokio::fs::write(&source, b"test").await?;
         let result = start_send_inner(
-            source.to_string_lossy().into_owned(),
+            vec![source.to_string_lossy().into_owned()],
             base.to_string_lossy().into_owned(),
             &StopOnStart,
         )
         .await;
         assert!(result.is_err());
-        assert!(ACTIVE_SEND.lock().unwrap().is_none());
+        assert!(ACTIVE_SEND.lock().is_none());
         assert_eq!(std::fs::read_dir(&base)?.count(), 1);
         tokio::fs::remove_dir_all(base).await?;
         Ok(())
@@ -1801,7 +1915,6 @@ mod tests {
         let reported: Vec<u64> = reporter
             .events
             .lock()
-            .unwrap()
             .iter()
             .filter_map(|event| match event {
                 ReceiveProgress::Exporting { bytes_exported, .. } => Some(*bytes_exported),
@@ -1814,6 +1927,57 @@ mod tests {
             "export progress went backwards: {reported:?}"
         );
         assert_eq!(reported.last().copied(), Some(total));
+        db.shutdown().await?;
+        tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_export_reports_mid_file_progress() -> anyhow::Result<()> {
+        let base =
+            std::env::temp_dir().join(format!("sendme-mid-export-{}", rand::random::<u64>()));
+        let db = FsStore::load(base.join("store")).await?;
+        let dest = base.join("dest");
+        tokio::fs::create_dir_all(&dest).await?;
+        let payload = vec![0x5Au8; EXPORT_BUFFER_SIZE * 2 + 1024];
+        let total = payload.len() as u64;
+        let tag = db.add_slice(&payload).await?;
+        let reporter = TestReceiveReporter {
+            events: Arc::new(Mutex::new(Vec::new())),
+        };
+        let collection: Collection = [("large.bin".to_string(), tag.hash)].into_iter().collect();
+
+        let (paths, copied) = export_with_progress_interval(
+            &db,
+            collection,
+            dest.to_str().unwrap(),
+            total,
+            &reporter,
+            Duration::ZERO,
+        )
+        .await?;
+
+        assert_eq!(paths.len(), 1);
+        assert_eq!(copied, total);
+        let reported: Vec<u64> = reporter
+            .events
+            .lock()
+            .iter()
+            .filter_map(|event| match event {
+                ReceiveProgress::Exporting { bytes_exported, .. } => Some(*bytes_exported),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            reported.iter().any(|&b| b > 0 && b < total),
+            "expected intermediate export progress for single large file, got {reported:?}"
+        );
+        assert!(
+            reported.windows(2).all(|pair| pair[0] <= pair[1]),
+            "export progress went backwards: {reported:?}"
+        );
+        assert_eq!(reported.last().copied(), Some(total));
+        assert_eq!(tokio::fs::read(dest.join("large.bin")).await?, payload);
         db.shutdown().await?;
         tokio::fs::remove_dir_all(base).await?;
         Ok(())
@@ -1835,14 +1999,18 @@ mod tests {
         let reporter = TestSendReporter {
             events: Arc::new(Mutex::new(Vec::new())),
         };
-        let (_tag, imported_size, _collection) =
-            import_with_progress(folder, &db, &reporter).await?;
+        let cancel_rx = SEND_CANCEL.subscribe();
+        let files = collect_files_for_import(
+            vec![folder.to_string_lossy().into_owned()],
+            &cancel_rx,
+            u64::MAX,
+        )?;
+        let (_tag, imported_size) = import_with_progress(files, &db, &reporter).await?;
         assert_eq!(imported_size, total);
 
         let reported: Vec<(u64, u64)> = reporter
             .events
             .lock()
-            .unwrap()
             .iter()
             .filter_map(|event| match event {
                 SendProgress::Importing {
@@ -1869,6 +2037,151 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn test_allocate_unique_name() {
+        let mut used = HashSet::new();
+        assert_eq!(
+            allocate_unique_name(&mut used, "report.pdf", false),
+            "report.pdf"
+        );
+        assert_eq!(
+            allocate_unique_name(&mut used, "report.pdf", false),
+            "report (2).pdf"
+        );
+        assert_eq!(
+            allocate_unique_name(&mut used, "report (2).pdf", false),
+            "report (2) (2).pdf"
+        );
+        assert_eq!(
+            allocate_unique_name(&mut used, "report.pdf", false),
+            "report (3).pdf"
+        );
+        assert_eq!(
+            allocate_unique_name(&mut used, ".gitignore", false),
+            ".gitignore"
+        );
+        assert_eq!(
+            allocate_unique_name(&mut used, ".gitignore", false),
+            ".gitignore (2)"
+        );
+        assert_eq!(allocate_unique_name(&mut used, "Photos", true), "Photos");
+        assert_eq!(
+            allocate_unique_name(&mut used, "Photos", true),
+            "Photos (2)"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_send_deduplicates_duplicate_paths_and_disambiguates_basenames(
+    ) -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("sendme-dedupe-{}", rand::random::<u64>()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        tokio::fs::create_dir_all(&dir_a).await?;
+        tokio::fs::create_dir_all(&dir_b).await?;
+        let file_a = dir_a.join("note.txt");
+        let file_b = dir_b.join("note.txt");
+        let extra = dir_a.join("extra.txt");
+        tokio::fs::write(&file_a, b"from A").await?;
+        tokio::fs::write(&file_b, b"from B").await?;
+        tokio::fs::write(&extra, b"extra").await?;
+
+        let cancel_rx = SEND_CANCEL.subscribe();
+        let files = collect_files_for_import(
+            vec![
+                file_a.to_string_lossy().into_owned(),
+                file_b.to_string_lossy().into_owned(),
+                // Duplicate canonical file should be ignored
+                file_a.to_string_lossy().into_owned(),
+                // Folder containing already-selected file_a skips duplicate file_a
+                dir_a.to_string_lossy().into_owned(),
+            ],
+            &cancel_rx,
+            u64::MAX,
+        )?;
+        let names: Vec<&str> = files.iter().map(|(n, _, _)| n.as_str()).collect();
+        assert_eq!(names, vec!["note.txt", "note (2).txt", "a/extra.txt"]);
+        tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_send_receive_multiple_files_and_folders() -> anyhow::Result<()> {
+        let _guard = TEST_LOCK.lock().await;
+        let base = std::env::temp_dir().join(format!("sendme-multi-{}", rand::random::<u64>()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        let folder = base.join("bundle");
+        let temp = base.join("temp");
+        let dest = base.join("dest");
+        tokio::fs::create_dir_all(&dir_a).await?;
+        tokio::fs::create_dir_all(&dir_b).await?;
+        tokio::fs::create_dir_all(folder.join("sub")).await?;
+        tokio::fs::create_dir_all(&temp).await?;
+        tokio::fs::create_dir_all(&dest).await?;
+
+        let file_a = dir_a.join("note.txt");
+        let file_b = dir_b.join("note.txt");
+        let nested = folder.join("sub").join("data.bin");
+        tokio::fs::write(&file_a, b"first note").await?;
+        tokio::fs::write(&file_b, b"second note").await?;
+        tokio::fs::write(&nested, b"nested bytes").await?;
+
+        let send_events = Arc::new(Mutex::new(Vec::new()));
+        let send_reporter = TestSendReporter {
+            events: send_events.clone(),
+        };
+        start_send_inner(
+            vec![
+                file_a.to_string_lossy().into_owned(),
+                file_b.to_string_lossy().into_owned(),
+                folder.to_string_lossy().into_owned(),
+            ],
+            temp.to_string_lossy().into_owned(),
+            &send_reporter,
+        )
+        .await?;
+
+        let ticket = send_events
+            .lock()
+            .iter()
+            .find_map(|e| match e {
+                SendProgress::Sharing { ticket } => Some(ticket.clone()),
+                _ => None,
+            })
+            .expect("ticket should be emitted");
+
+        let recv_events = Arc::new(Mutex::new(Vec::new()));
+        let recv_reporter = TestReceiveReporter {
+            events: recv_events.clone(),
+        };
+        start_receive_inner(
+            ticket,
+            temp.to_string_lossy().into_owned(),
+            dest.to_string_lossy().into_owned(),
+            &recv_reporter,
+        )
+        .await?;
+
+        assert_eq!(tokio::fs::read(dest.join("note.txt")).await?, b"first note");
+        assert_eq!(
+            tokio::fs::read(dest.join("note (2).txt")).await?,
+            b"second note"
+        );
+        assert_eq!(
+            tokio::fs::read(dest.join("bundle/sub/data.bin")).await?,
+            b"nested bytes"
+        );
+        assert!(recv_events
+            .lock()
+            .iter()
+            .any(|e| matches!(e, ReceiveProgress::Finished { total_files: 3, .. })));
+
+        stop_send()?;
+        tokio::fs::remove_dir_all(base).await?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn test_receive_accepts_whitespace_wrapped_ticket_and_clear_overwrite_error(
     ) -> anyhow::Result<()> {
@@ -1889,7 +2202,7 @@ mod tests {
             events: send_events.clone(),
         };
         start_send_inner(
-            file_path.to_string_lossy().into_owned(),
+            vec![file_path.to_string_lossy().into_owned()],
             temp.to_string_lossy().into_owned(),
             &send_reporter,
         )
@@ -1897,7 +2210,6 @@ mod tests {
 
         let ticket = send_events
             .lock()
-            .unwrap()
             .iter()
             .find_map(|e| match e {
                 SendProgress::Sharing { ticket } => Some(ticket.clone()),
@@ -1929,7 +2241,6 @@ mod tests {
 
         let err = recv_events
             .lock()
-            .unwrap()
             .iter()
             .find_map(|e| match e {
                 ReceiveProgress::Failed { error } => Some(error.clone()),
@@ -1940,7 +2251,7 @@ mod tests {
         assert_eq!(tokio::fs::read(dest.join("note.txt")).await?, b"keep");
 
         tokio::fs::remove_file(dest.join("note.txt")).await?;
-        recv_events.lock().unwrap().clear();
+        recv_events.lock().clear();
         start_receive_inner(
             wrapped,
             temp.to_string_lossy().into_owned(),
@@ -1975,15 +2286,17 @@ mod tests {
         let temp_str = base.to_string_lossy().into_owned();
 
         let task =
-            tokio::spawn(async move { start_send_inner(path_str, temp_str, &reporter).await });
+            tokio::spawn(
+                async move { start_send_inner(vec![path_str], temp_str, &reporter).await },
+            );
         tokio::task::yield_now().await;
         stop_send()?;
         drop(lock_holder);
 
         let result = task.await?;
         assert!(result.is_err());
-        assert!(events.lock().unwrap().is_empty());
-        assert!(ACTIVE_SEND.lock().unwrap().is_none());
+        assert!(events.lock().is_empty());
+        assert!(ACTIVE_SEND.lock().is_none());
         tokio::fs::remove_dir_all(base).await?;
         Ok(())
     }
@@ -2001,13 +2314,13 @@ mod tests {
         };
         let older_seq = SEND_SEQ.load(Ordering::SeqCst);
         start_send_inner(
-            file.to_string_lossy().into_owned(),
+            vec![file.to_string_lossy().into_owned()],
             base.to_string_lossy().into_owned(),
             &reporter,
         )
         .await?;
         let (active_seq, blobs_dir) = {
-            let guard = ACTIVE_SEND.lock().unwrap();
+            let guard = ACTIVE_SEND.lock();
             let active = guard.as_ref().expect("active send");
             (active.seq, active.blobs_data_dir.clone())
         };
@@ -2019,15 +2332,12 @@ mod tests {
         // A delayed cancellation captured before the newer session started must
         // neither tear down the newer active session nor reset its peer state.
         stop_send_up_to(older_seq);
-        assert_eq!(
-            ACTIVE_SEND.lock().unwrap().as_ref().map(|s| s.seq),
-            Some(active_seq)
-        );
+        assert_eq!(ACTIVE_SEND.lock().as_ref().map(|s| s.seq), Some(active_seq));
         assert_eq!(ACTIVE_PEERS.load(Ordering::SeqCst), 1);
         assert!(PEER_EVER_CONNECTED.load(Ordering::SeqCst));
 
         stop_send()?;
-        assert!(ACTIVE_SEND.lock().unwrap().is_none());
+        assert!(ACTIVE_SEND.lock().is_none());
         assert_eq!(ACTIVE_PEERS.load(Ordering::SeqCst), 0);
         assert!(!PEER_EVER_CONNECTED.load(Ordering::SeqCst));
         for _ in 0..40 {
@@ -2047,7 +2357,7 @@ mod tests {
         let older_seq = RECV_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
         let newer_seq = RECV_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
         let (tx, mut rx) = oneshot::channel::<()>();
-        *ACTIVE_RECEIVE.lock().unwrap() = Some(ReceiveSession {
+        *ACTIVE_RECEIVE.lock() = Some(ReceiveSession {
             seq: newer_seq,
             cancel_tx: tx,
         });
@@ -2057,7 +2367,7 @@ mod tests {
         cancel_receive_up_to(older_seq);
         clear_active_receive(older_seq);
         assert_eq!(
-            ACTIVE_RECEIVE.lock().unwrap().as_ref().map(|s| s.seq),
+            ACTIVE_RECEIVE.lock().as_ref().map(|s| s.seq),
             Some(newer_seq)
         );
         assert!(matches!(
@@ -2066,7 +2376,7 @@ mod tests {
         ));
 
         cancel_receive()?;
-        assert!(ACTIVE_RECEIVE.lock().unwrap().is_none());
+        assert!(ACTIVE_RECEIVE.lock().is_none());
         assert!(rx.try_recv().is_ok());
         Ok(())
     }

@@ -163,8 +163,8 @@ class StorageService {
     return FolderStats(fileCount: count, totalBytes: totalBytes);
   }
 
-  /// Format dynamic byte values (BigInt, int, num, double) into human readable strings.
-  static String formatBytes(dynamic bytes) {
+  /// Format byte values (`BigInt`, `int`, `double`, `num`) into human-readable strings.
+  static String formatBytes(Object? bytes) {
     if (bytes == null) return '0 B';
     double size;
     if (bytes is BigInt) {
@@ -174,12 +174,14 @@ class StorageService {
     } else {
       return '0 B';
     }
+    if (!size.isFinite || size < 0) return '0 B';
     const suffixes = ['B', 'KB', 'MB', 'GB', 'TB'];
     int i = 0;
     while (size >= 1024 && i < suffixes.length - 1) {
       size /= 1024;
       i++;
     }
+    if (i == 0) return '${size.round()} B';
     return '${size.toStringAsFixed(2)} ${suffixes[i]}';
   }
 }
